@@ -1,0 +1,51 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { BrowserState } from './types';
+
+const api = {
+  getState: (): Promise<BrowserState> => ipcRenderer.invoke('browser:get-state'),
+  createTab: (input?: string) => ipcRenderer.invoke('browser:create-tab', input),
+  selectTab: (id: string) => ipcRenderer.invoke('browser:select-tab', id),
+  closeTab: (id: string) => ipcRenderer.invoke('browser:close-tab', id),
+  togglePin: (id: string) => ipcRenderer.invoke('browser:toggle-pin', id),
+  toggleFavorite: (id: string) => ipcRenderer.invoke('browser:toggle-favorite', id),
+  createFolder: (name: string) => ipcRenderer.invoke('browser:create-folder', name),
+  moveTab: (id: string, folderId: string | null, beforeTabId?: string) => ipcRenderer.invoke('browser:move-tab', id, folderId, beforeTabId),
+  renameFolder: (id: string, name: string) => ipcRenderer.invoke('browser:rename-folder', id, name),
+  deleteFolder: (id: string) => ipcRenderer.invoke('browser:delete-folder', id),
+  archiveTab: (id: string) => ipcRenderer.invoke('browser:archive-tab', id),
+  restoreTab: (id: string) => ipcRenderer.invoke('browser:restore-tab', id),
+  openSplit: (id: string) => ipcRenderer.invoke('browser:open-split', id),
+  closeSplit: () => ipcRenderer.invoke('browser:close-split'),
+  createSpace: (name: string) => ipcRenderer.invoke('browser:create-space', name),
+  importArc: () => ipcRenderer.invoke('browser:import-arc'),
+  selectSpace: (id: string) => ipcRenderer.invoke('browser:select-space', id),
+  navigate: (input: string) => ipcRenderer.invoke('browser:navigate', input),
+  goBack: () => ipcRenderer.invoke('browser:go-back'),
+  goForward: () => ipcRenderer.invoke('browser:go-forward'),
+  reload: () => ipcRenderer.invoke('browser:reload'),
+  findInPage: (text: string, findNext = false, forward = true) => ipcRenderer.invoke('browser:find-in-page', text, findNext, forward),
+  stopFind: () => ipcRenderer.invoke('browser:stop-find'),
+  setZoom: (direction: 'in' | 'out' | 'reset') => ipcRenderer.invoke('browser:set-zoom', direction),
+  respondPermission: (id: string, allow: boolean) => ipcRenderer.invoke('browser:respond-permission', id, allow),
+  revealDownload: (path: string) => ipcRenderer.invoke('browser:reveal-download', path),
+  setContentBounds: (bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.send('browser:set-content-bounds', bounds),
+  setOverlayOpen: (open: boolean) => ipcRenderer.send('browser:set-overlay-open', open),
+  onState: (callback: (state: BrowserState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => callback(state);
+    ipcRenderer.on('browser:state', handler);
+    return () => ipcRenderer.removeListener('browser:state', handler);
+  },
+  onFocusCommandBar: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('browser:focus-command-bar', handler);
+    return () => ipcRenderer.removeListener('browser:focus-command-bar', handler);
+  },
+  onFocusFind: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('browser:focus-find', handler);
+    return () => ipcRenderer.removeListener('browser:focus-find', handler);
+  }
+};
+
+contextBridge.exposeInMainWorld('northstar', api);
+export type NorthstarAPI = typeof api;
