@@ -1,8 +1,8 @@
 import { DragEvent, FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, Clock3, Columns2, Command, Download, Folder as FolderIcon, FolderPlus, Globe2, LoaderCircle, Minus, MoreHorizontal, PanelLeft, Pencil, Pin, Plus, RotateCw, Search, ShieldCheck, Star, Trash2, X } from 'lucide-react';
+import { Archive, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, Clock3, Columns2, Command, Download, Folder as FolderIcon, FolderPlus, Globe2, LoaderCircle, Minus, MoreHorizontal, PanelLeft, Pencil, PictureInPicture2, Pin, Plus, RotateCw, Search, ShieldCheck, Star, Trash2, X } from 'lucide-react';
 import type { BrowserState, BrowserTab, Folder } from './types';
 
-const initialState: BrowserState = { spaces: [], tabs: [], archivedTabs: [], folders: [], history: [], downloads: [], activeSpaceId: '', canGoBack: false, canGoForward: false, loading: false, zoomFactor: 1 };
+const initialState: BrowserState = { spaces: [], tabs: [], archivedTabs: [], folders: [], history: [], downloads: [], activeSpaceId: '', canGoBack: false, canGoForward: false, loading: false, zoomFactor: 1, miniPlayerEnabled: true };
 const TAB_DRAG_TYPE = 'application/x-northstar-tab';
 
 function formatWhen(timestamp: number) {
@@ -106,10 +106,37 @@ function FavoriteTile({ tab, active, split, onOrganize }: { tab: BrowserTab; act
   </div>;
 }
 
-function FolderGroup({ folder, tabs, focusedTabId, splitTabId, open, onToggle, onOrganize, onRename, onDelete }: {
-  folder: Folder; tabs: BrowserTab[]; focusedTabId?: string; splitTabId?: string; open: boolean; onToggle(): void; onOrganize: TabRowProps['onOrganize']; onRename(): void; onDelete(): void;
-}) {
+interface FolderGroupProps {
+  folder: Folder;
+  folders: Folder[];
+  tabs: BrowserTab[];
+  focusedTabId?: string;
+  splitTabId?: string;
+  openFolders: Record<string, boolean>;
+  onToggle(id: string): void;
+  onOrganize: TabRowProps['onOrganize'];
+  onRename(folder: Folder): void;
+  onDelete(folder: Folder): void;
+  onCreateChild(folder: Folder): void;
+}
+
+function FolderGroup({ folder, folders, tabs, focusedTabId, splitTabId, openFolders, onToggle, onOrganize, onRename, onDelete, onCreateChild }: FolderGroupProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const open = openFolders[folder.id] ?? true;
+  const directTabs = tabs.filter((tab) => tab.folderId === folder.id && !tab.favorite);
+  const childFolders = folders.filter((candidate) => candidate.parentId === folder.id);
+  const descendantIds = new Set<string>([folder.id]);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const candidate of folders) {
+      if (candidate.parentId && descendantIds.has(candidate.parentId) && !descendantIds.has(candidate.id)) { descendantIds.add(candidate.id); changed = true; }
+    }
+  }
+  const totalTabs = tabs.filter((tab) => tab.folderId && descendantIds.has(tab.folderId) && !tab.favorite).length;
+  const entries = [
+    ...directTabs.map((tab) => ({ kind: 'tab' as const, position: tab.position, tab })),
+    ...childFolders.map((child) => ({ kind: 'folder' as const, position: child.position, folder: child }))
+  ].sort((left, right) => left.position - right.position || left.kind.localeCompare(right.kind));
   useEffect(() => {
     if (!menuOpen) return;
     const close = () => setMenuOpen(false);
@@ -117,22 +144,36 @@ function FolderGroup({ folder, tabs, focusedTabId, splitTabId, open, onToggle, o
     return () => document.removeEventListener('click', close);
   }, [menuOpen]);
   return <div className="folder-group" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-    event.preventDefault(); event.stopPropagation(); const id = draggedTab(event); if (id) onOrganize(id, folder.id, undefined, false, false);
+    event.preventDefault(); event.stopPropagation(); const id = draggedTab(event); if (id) onOrganize(id, folder.id, undefined, false, folder.pinned);
   }}>
-    <button className="folder-row" onClick={onToggle} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenuOpen(true); }}>
+    <button className="folder-row" onClick={() => onToggle(folder.id)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenuOpen(true); }}>
       {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       <FolderIcon size={15} fill="currentColor" />
-      <span>{folder.name}</span><small>{tabs.length}</small>
+      <span>{folder.name}</span><small>{totalTabs}</small>
     </button>
     {menuOpen && <div className="context-menu folder-menu" onClick={(event) => event.stopPropagation()}>
-      <button onClick={() => { setMenuOpen(false); onRename(); }}><Pencil size={14} /> Rename folder</button>
-      <button className="danger" onClick={() => { setMenuOpen(false); onDelete(); }}><Trash2 size={14} /> Delete folder</button>
+      <button onClick={() => { setMenuOpen(false); onCreateChild(folder); }}><FolderPlus size={14} /> New subfolder</button>
+      <button onClick={() => { setMenuOpen(false); onRename(folder); }}><Pencil size={14} /> Rename folder</button>
+      <button className="danger" onClick={() => { setMenuOpen(false); onDelete(folder); }}><Trash2 size={14} /> Delete folder</button>
     </div>}
     {open && <div className="folder-tabs">
-      {tabs.map((tab) => <TabRow key={tab.id} tab={tab} active={tab.id === focusedTabId} split={tab.id === splitTabId} folderId={folder.id} targetPinned={false} onOrganize={onOrganize} />)}
-      {tabs.length === 0 && <span className="empty-drop">Drop tabs here</span>}
+      {entries.map((entry) => entry.kind === 'tab'
+        ? <TabRow key={entry.tab.id} tab={entry.tab} active={entry.tab.id === focusedTabId} split={entry.tab.id === splitTabId} folderId={folder.id} targetPinned={folder.pinned} onOrganize={onOrganize} />
+        : <FolderGroup key={entry.folder.id} folder={entry.folder} folders={folders} tabs={tabs} focusedTabId={focusedTabId} splitTabId={splitTabId} openFolders={openFolders} onToggle={onToggle} onOrganize={onOrganize} onRename={onRename} onDelete={onDelete} onCreateChild={onCreateChild} />)}
+      {entries.length === 0 && <span className="empty-drop">Drop tabs here</span>}
     </div>}
   </div>;
+}
+
+function SidebarTree({ pinned, folders, tabs, focusedTabId, splitTabId, openFolders, onToggle, onOrganize, onRename, onDelete, onCreateChild }: Omit<FolderGroupProps, 'folder'> & { pinned: boolean }) {
+  const entries = [
+    ...tabs.filter((tab) => !tab.favorite && !tab.folderId && tab.pinned === pinned).map((tab) => ({ kind: 'tab' as const, position: tab.position, tab })),
+    ...folders.filter((folder) => !folder.parentId && folder.pinned === pinned).map((folder) => ({ kind: 'folder' as const, position: folder.position, folder }))
+  ].sort((left, right) => left.position - right.position || left.kind.localeCompare(right.kind));
+
+  return <>{entries.map((entry) => entry.kind === 'tab'
+    ? <TabRow key={entry.tab.id} tab={entry.tab} active={entry.tab.id === focusedTabId} split={entry.tab.id === splitTabId} targetPinned={pinned} onOrganize={onOrganize} />
+    : <FolderGroup key={entry.folder.id} folder={entry.folder} folders={folders} tabs={tabs} focusedTabId={focusedTabId} splitTabId={splitTabId} openFolders={openFolders} onToggle={onToggle} onOrganize={onOrganize} onRename={onRename} onDelete={onDelete} onCreateChild={onCreateChild} />)}</>;
 }
 
 export function App() {
@@ -152,8 +193,6 @@ export function App() {
   const spaceTabs = useMemo(() => state.tabs.filter((tab) => tab.spaceId === state.activeSpaceId), [state]);
   const spaceFolders = useMemo(() => state.folders.filter((folder) => folder.spaceId === state.activeSpaceId), [state]);
   const favorites = spaceTabs.filter((tab) => tab.favorite);
-  const pinned = spaceTabs.filter((tab) => !tab.favorite && !tab.folderId && tab.pinned);
-  const regular = spaceTabs.filter((tab) => !tab.favorite && !tab.folderId && !tab.pinned);
   const splitCandidate = spaceTabs.find((tab) => tab.id !== state.activeTabId);
 
   useEffect(() => {
@@ -208,19 +247,32 @@ export function App() {
   };
 
   const deleteFolder = (folder: Folder) => {
-    if (confirm(`Delete “${folder.name}”? Its tabs will move back to Today.`)) void window.northstar.deleteFolder(folder.id);
+    if (confirm(`Delete “${folder.name}”? Its tabs and subfolders will move up one level.`)) void window.northstar.deleteFolder(folder.id);
+  };
+
+  const createChildFolder = (folder: Folder) => {
+    const name = prompt(`New folder inside “${folder.name}”`);
+    if (!name?.trim()) return;
+    void window.northstar.createFolder(name.trim(), folder.id);
+    setOpenFolders((current) => ({ ...current, [folder.id]: true }));
   };
 
   const importArc = async () => {
     try {
       const result = await window.northstar.importArc();
       if (!result.canceled) {
-        setNotice(`Imported ${result.tabs} tabs across ${result.spaces} spaces`);
+        setNotice(`Imported ${result.folders} folders and ${result.tabs} tabs across ${result.spaces} spaces`);
         window.setTimeout(() => setNotice(''), 5000);
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Arc import failed');
     }
+  };
+
+  const toggleMiniPlayer = async () => {
+    const enabled = await window.northstar.toggleMiniPlayer();
+    setNotice(`Automatic mini-player ${enabled ? 'enabled' : 'disabled'}`);
+    window.setTimeout(() => setNotice(''), 3000);
   };
 
   return <main className="app-shell" style={{ '--space-color': currentSpace?.color ?? '#9b8afb' } as React.CSSProperties}>
@@ -242,19 +294,16 @@ export function App() {
           {favorites.length > 0 && <><p className="section-label">Favorites</p><div className="favorites-grid">{favorites.map((tab) => <FavoriteTile key={tab.id} tab={tab} active={tab.id === (state.focusedTabId ?? state.activeTabId)} split={tab.id === state.splitTabId} onOrganize={organizeTab} />)}</div></>}
         </section>
 
-        {pinned.length > 0 && <section className="tab-section" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
+        <section className="tab-section pinned-tree" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
           event.preventDefault(); const id = draggedTab(event); if (id) organizeTab(id, null, undefined, false, true);
-        }}><p className="section-label">Pinned</p>{pinned.map((tab) => <TabRow key={tab.id} tab={tab} active={tab.id === (state.focusedTabId ?? state.activeTabId)} split={tab.id === state.splitTabId} targetPinned={true} onOrganize={organizeTab} />)}</section>}
-
-        <section className="folders-section">
-          <div className="section-heading"><p className="section-label">Folders</p><button title="New folder" onClick={() => { const name = prompt('Folder name'); if (name) window.northstar.createFolder(name); }}><FolderPlus size={14} /></button></div>
-          {spaceFolders.map((folder) => <FolderGroup key={folder.id} folder={folder} tabs={spaceTabs.filter((tab) => tab.folderId === folder.id && !tab.favorite)} focusedTabId={state.focusedTabId ?? state.activeTabId} splitTabId={state.splitTabId} open={openFolders[folder.id] ?? true} onToggle={() => setOpenFolders((current) => ({ ...current, [folder.id]: !(current[folder.id] ?? true) }))} onOrganize={organizeTab} onRename={() => renameFolder(folder)} onDelete={() => deleteFolder(folder)} />)}
-          {spaceFolders.length === 0 && <div className="folder-empty">Create a folder, then drag tabs into it</div>}
+        }}>
+          <div className="section-heading"><p className="section-label">Pinned</p><button title="New folder" onClick={() => { const name = prompt('Folder name'); if (name?.trim()) window.northstar.createFolder(name.trim()); }}><FolderPlus size={14} /></button></div>
+          <SidebarTree pinned folders={spaceFolders} tabs={spaceTabs} focusedTabId={state.focusedTabId ?? state.activeTabId} splitTabId={state.splitTabId} openFolders={openFolders} onToggle={(id) => setOpenFolders((current) => ({ ...current, [id]: !(current[id] ?? true) }))} onOrganize={organizeTab} onRename={renameFolder} onDelete={deleteFolder} onCreateChild={createChildFolder} />
         </section>
 
         <section className="tab-section regular-tabs" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
           event.preventDefault(); const id = draggedTab(event); if (id) organizeTab(id, null, undefined, false, false);
-        }}><p className="section-label">Today</p>{regular.map((tab) => <TabRow key={tab.id} tab={tab} active={tab.id === (state.focusedTabId ?? state.activeTabId)} split={tab.id === state.splitTabId} targetPinned={false} onOrganize={organizeTab} />)}</section>
+        }}><p className="section-label">Today</p><SidebarTree pinned={false} folders={spaceFolders} tabs={spaceTabs} focusedTabId={state.focusedTabId ?? state.activeTabId} splitTabId={state.splitTabId} openFolders={openFolders} onToggle={(id) => setOpenFolders((current) => ({ ...current, [id]: !(current[id] ?? true) }))} onOrganize={organizeTab} onRename={renameFolder} onDelete={deleteFolder} onCreateChild={createChildFolder} /></section>
         </> : sidebarMode === 'history' ? <section className="sidebar-panel">
           <div className="panel-heading"><span><Clock3 size={15} /> History</span><button title="Close history" onClick={() => setSidebarMode('tabs')}><X size={15} /></button></div>
           <p className="panel-description">Recently visited pages stay on this device.</p>
@@ -297,7 +346,7 @@ export function App() {
       </div>}
 
       <div className="spaces">
-        <button className="import-button" title="Import Arc sidebar archive" onClick={importArc}><Download size={14} /><span>Import</span></button>
+        <button className="import-button" title="Import current Arc sidebar" onClick={importArc}><Download size={14} /><span>Import</span></button>
         {state.spaces.map((space) => <button key={space.id} title={space.name} className={`space-pill ${space.id === state.activeSpaceId ? 'active' : ''}`} style={{ background: space.color }} onClick={() => window.northstar.selectSpace(space.id)} />)}
         <button className="add-space" title="Create space" onClick={() => { const name = prompt('Space name'); if (name) window.northstar.createSpace(name); }}><Plus size={14} /></button>
       </div>
@@ -317,6 +366,7 @@ export function App() {
         </div>
         <button className={`icon-button ${findOpen ? 'selected' : ''}`} title="Find in page" onClick={() => { setFindOpen(true); requestAnimationFrame(() => findRef.current?.select()); }}><Search size={15} /></button>
         <button className={`icon-button ${state.splitTabId ? 'selected' : ''}`} disabled={!state.splitTabId && !splitCandidate} title={state.splitTabId ? 'Close split view' : 'Split with another tab'} onClick={() => state.splitTabId ? window.northstar.closeSplit() : splitCandidate && window.northstar.openSplit(splitCandidate.id)}><Columns2 size={16} /></button>
+        <button className={`icon-button mini-player-toolbar ${state.miniPlayerEnabled ? 'selected' : ''} ${state.miniPlayerTabId ? 'playing' : ''}`} title={`Automatic mini-player: ${state.miniPlayerEnabled ? 'On' : 'Off'}`} onClick={toggleMiniPlayer}><PictureInPicture2 size={16} />{state.miniPlayerTabId && <i />}</button>
         <button className={`icon-button ${sidebarMode === 'history' ? 'selected' : ''}`} title="History" onClick={() => setSidebarMode(sidebarMode === 'history' ? 'tabs' : 'history')}><Clock3 size={16} /></button>
         <button className={`icon-button download-toolbar ${sidebarMode === 'downloads' ? 'selected' : ''}`} title="Downloads" onClick={() => setSidebarMode(sidebarMode === 'downloads' ? 'tabs' : 'downloads')}><Download size={16} />{state.downloads.some((download) => download.state === 'progressing') && <i />}</button>
         <button className={`icon-button archive-toolbar ${sidebarMode === 'archive' ? 'selected' : ''}`} title="Archived tabs" onClick={() => setSidebarMode(sidebarMode === 'archive' ? 'tabs' : 'archive')}><Archive size={16} />{state.archivedTabs.length > 0 && <i>{Math.min(99, state.archivedTabs.length)}</i>}</button>

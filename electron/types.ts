@@ -24,6 +24,8 @@ export interface Folder {
   id: string;
   spaceId: string;
   name: string;
+  parentId?: string;
+  pinned: boolean;
   position: number;
   createdAt: number;
 }
@@ -76,4 +78,6 @@ export interface BrowserState {
   canGoForward: boolean;
   loading: boolean;
   zoomFactor: number;
+  miniPlayerEnabled: boolean;
+  miniPlayerTabId?: string;
 }

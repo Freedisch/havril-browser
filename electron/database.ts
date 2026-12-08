@@ -43,6 +43,8 @@ export class BrowserDatabase {
         id TEXT PRIMARY KEY,
         space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
         name TEXT NOT NULL,
+        parent_id TEXT REFERENCES folders(id) ON DELETE SET NULL,
+        pinned INTEGER NOT NULL DEFAULT 1,
         position INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       );
@@ -75,6 +77,10 @@ export class BrowserDatabase {
     if (!tabColumns.some((column) => column.name === 'favorite')) this.db.exec('ALTER TABLE tabs ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0');
     if (!tabColumns.some((column) => column.name === 'folder_id')) this.db.exec('ALTER TABLE tabs ADD COLUMN folder_id TEXT');
     if (!tabColumns.some((column) => column.name === 'archived')) this.db.exec('ALTER TABLE tabs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+
+    const folderColumns = this.db.prepare('PRAGMA table_info(folders)').all() as Array<{ name: string }>;
+    if (!folderColumns.some((column) => column.name === 'parent_id')) this.db.exec('ALTER TABLE folders ADD COLUMN parent_id TEXT');
+    if (!folderColumns.some((column) => column.name === 'pinned')) this.db.exec('ALTER TABLE folders ADD COLUMN pinned INTEGER NOT NULL DEFAULT 1');
 
     const row = this.db.prepare('SELECT COUNT(*) AS count FROM spaces').get() as { count: number };
     if (row.count === 0) {
@@ -117,8 +123,12 @@ export class BrowserDatabase {
   }
 
   listFolders(): Folder[] {
-    const rows = this.db.prepare('SELECT id, space_id, name, position, created_at FROM folders ORDER BY position').all() as Array<Record<string, string | number>>;
-    return rows.map((row) => ({ id: String(row.id), spaceId: String(row.space_id), name: String(row.name), position: Number(row.position), createdAt: Number(row.created_at) }));
+    const rows = this.db.prepare('SELECT id, space_id, name, parent_id, pinned, position, created_at FROM folders ORDER BY position').all() as Array<Record<string, string | number | null>>;
+    return rows.map((row) => ({
+      id: String(row.id), spaceId: String(row.space_id), name: String(row.name),
+      parentId: row.parent_id ? String(row.parent_id) : undefined, pinned: Boolean(row.pinned),
+      position: Number(row.position), createdAt: Number(row.created_at)
+    }));
   }
 
   createSpace(name: string, color: string): Space {
@@ -139,12 +149,19 @@ export class BrowserDatabase {
     return { id, spaceId, title: 'New Tab', url, pinned: false, favorite: false, position, createdAt: now, lastActiveAt: now, archived: false };
   }
 
-  createFolder(spaceId: string, name: string): Folder {
+  createFolder(spaceId: string, name: string, parentId?: string): Folder {
     const id = randomUUID();
     const createdAt = Date.now();
-    const position = this.listFolders().filter((folder) => folder.spaceId === spaceId).length;
-    this.db.prepare('INSERT INTO folders (id, space_id, name, position, created_at) VALUES (?, ?, ?, ?, ?)').run(id, spaceId, name, position, createdAt);
-    return { id, spaceId, name, position, createdAt };
+    const parent = parentId ? this.listFolders().find((folder) => folder.id === parentId && folder.spaceId === spaceId) : undefined;
+    const resolvedParentId = parent?.id;
+    const pinned = parent?.pinned ?? true;
+    const siblingPositions = [
+      ...this.listFolders().filter((folder) => folder.spaceId === spaceId && folder.parentId === resolvedParentId && (resolvedParentId !== undefined || folder.pinned === pinned)).map((folder) => folder.position),
+      ...this.listTabs().filter((tab) => tab.spaceId === spaceId && tab.folderId === resolvedParentId && !tab.favorite && (resolvedParentId !== undefined || tab.pinned === pinned)).map((tab) => tab.position)
+    ];
+    const position = siblingPositions.length > 0 ? Math.max(...siblingPositions) + 1 : 0;
+    this.db.prepare('INSERT INTO folders (id, space_id, name, parent_id, pinned, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, spaceId, name, resolvedParentId ?? null, Number(pinned), position, createdAt);
+    return { id, spaceId, name, parentId: resolvedParentId, pinned, position, createdAt };
   }
 
   renameFolder(id: string, name: string) {
@@ -152,9 +169,12 @@ export class BrowserDatabase {
   }
 
   deleteFolder(id: string) {
+    const folder = this.listFolders().find((candidate) => candidate.id === id);
+    if (!folder) return;
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.db.prepare('UPDATE tabs SET folder_id = NULL WHERE folder_id = ?').run(id);
+      this.db.prepare('UPDATE tabs SET folder_id = ?, pinned = ? WHERE folder_id = ?').run(folder.parentId ?? null, Number(folder.pinned), id);
+      this.db.prepare('UPDATE folders SET parent_id = ?, pinned = ? WHERE parent_id = ?').run(folder.parentId ?? null, Number(folder.pinned), id);
       this.db.prepare('DELETE FROM folders WHERE id = ?').run(id);
       this.db.exec('COMMIT');
     } catch (error) {
@@ -174,16 +194,24 @@ export class BrowserDatabase {
   moveTab(id: string, folderId: string | null, beforeTabId?: string) {
     const tab = this.listTabs().find((candidate) => candidate.id === id);
     if (!tab) return;
-    if (folderId && !this.listFolders().some((folder) => folder.id === folderId && folder.spaceId === tab.spaceId)) return;
-    let position = this.listTabs().filter((candidate) => candidate.spaceId === tab.spaceId && (candidate.folderId ?? null) === folderId).length;
+    const targetFolder = folderId ? this.listFolders().find((folder) => folder.id === folderId && folder.spaceId === tab.spaceId) : undefined;
+    if (folderId && !targetFolder) return;
+    const targetParentId = targetFolder?.id;
+    const targetPinned = targetFolder?.pinned ?? tab.pinned;
+    const siblingPositions = [
+      ...this.listTabs().filter((candidate) => candidate.spaceId === tab.spaceId && candidate.folderId === targetParentId && !candidate.favorite && (targetParentId !== undefined || candidate.pinned === targetPinned)).map((candidate) => candidate.position),
+      ...this.listFolders().filter((folder) => folder.spaceId === tab.spaceId && folder.parentId === targetParentId && (targetParentId !== undefined || folder.pinned === targetPinned)).map((folder) => folder.position)
+    ];
+    let position = siblingPositions.length > 0 ? Math.max(...siblingPositions) + 1 : 0;
     if (beforeTabId) {
-      const before = this.listTabs().find((candidate) => candidate.id === beforeTabId && candidate.spaceId === tab.spaceId && (candidate.folderId ?? null) === folderId);
+      const before = this.listTabs().find((candidate) => candidate.id === beforeTabId && candidate.spaceId === tab.spaceId && candidate.folderId === targetParentId);
       if (before) {
         position = before.position;
-        this.db.prepare('UPDATE tabs SET position = position + 1 WHERE space_id = ? AND COALESCE(folder_id, \'\') = COALESCE(?, \'\') AND position >= ? AND id != ?').run(tab.spaceId, folderId, position, id);
+        this.db.prepare('UPDATE tabs SET position = position + 1 WHERE space_id = ? AND COALESCE(folder_id, \'\') = COALESCE(?, \'\') AND favorite = 0 AND (? IS NOT NULL OR pinned = ?) AND position >= ? AND id != ?').run(tab.spaceId, targetParentId ?? null, targetParentId ?? null, Number(targetPinned), position, id);
+        this.db.prepare('UPDATE folders SET position = position + 1 WHERE space_id = ? AND COALESCE(parent_id, \'\') = COALESCE(?, \'\') AND (? IS NOT NULL OR pinned = ?) AND position >= ?').run(tab.spaceId, targetParentId ?? null, targetParentId ?? null, Number(targetPinned), position);
       }
     }
-    this.db.prepare('UPDATE tabs SET folder_id = ?, position = ? WHERE id = ?').run(folderId, position, id);
+    this.db.prepare('UPDATE tabs SET folder_id = ?, pinned = ?, position = ? WHERE id = ?').run(targetParentId ?? null, Number(targetPinned), position, id);
   }
 
   recordHistory(tabId: string, url: string, title: string) {
@@ -229,26 +257,32 @@ export class BrowserDatabase {
   importArcSpaces(spaces: ImportedArcSpace[]) {
     const colors = ['#9b8afb', '#ef8d75', '#57bba7', '#e4b95e', '#70a6e8', '#cf78b5'];
     let tabCount = 0;
+    let folderCount = 0;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       for (const importedSpace of spaces) {
-        const space = this.createSpace(importedSpace.name, colors[this.listSpaces().length % colors.length]);
+        const space = this.createSpace(importedSpace.name, importedSpace.color ?? colors[this.listSpaces().length % colors.length]);
         const folderIDs = new Map<string, string>();
-        for (const folderName of new Set(importedSpace.tabs.map((tab) => tab.folderName).filter((name): name is string => Boolean(name)))) {
-          folderIDs.set(folderName, this.createFolder(space.id, folderName).id);
+        for (const importedFolder of importedSpace.folders) {
+          const id = randomUUID();
+          const parentId = importedFolder.parentSourceId ? folderIDs.get(importedFolder.parentSourceId) : undefined;
+          this.db.prepare('INSERT INTO folders (id, space_id, name, parent_id, pinned, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(id, space.id, importedFolder.name, parentId ?? null, Number(importedFolder.pinned), importedFolder.position, Date.now());
+          folderIDs.set(importedFolder.sourceId, id);
+          folderCount += 1;
         }
-        for (const [position, importedTab] of importedSpace.tabs.entries()) {
+        for (const importedTab of importedSpace.tabs) {
           const id = randomUUID();
           const createdAt = Date.now();
           this.db.prepare(`INSERT INTO tabs
             (id, space_id, title, url, pinned, favorite, folder_id, position, created_at, last_active_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          ).run(id, space.id, importedTab.title, importedTab.url, Number(importedTab.pinned), Number(importedTab.favorite), importedTab.folderName ? folderIDs.get(importedTab.folderName) ?? null : null, position, createdAt, importedTab.lastActiveAt);
+          ).run(id, space.id, importedTab.title, importedTab.url, Number(importedTab.pinned), Number(importedTab.favorite), importedTab.folderSourceId ? folderIDs.get(importedTab.folderSourceId) ?? null : null, importedTab.position, createdAt, importedTab.lastActiveAt);
           tabCount += 1;
         }
       }
       this.db.exec('COMMIT');
-      return { spaces: spaces.length, tabs: tabCount };
+      return { spaces: spaces.length, folders: folderCount, tabs: tabCount };
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;

@@ -4,7 +4,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 button, input { font: inherit; }
 button { color: inherit; }
 .app-shell { --sidebar-width: 292px; display: grid; grid-template-columns: var(--sidebar-width) 1fr; height: 100%; background: color-mix(in srgb, var(--space-color) 16%, #24212a); }
-.sidebar { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 45px 12px 12px; background: linear-gradient(150deg, color-mix(in srgb, var(--space-color) 24%, #27232d), #24212a 58%); border-right: 1px solid rgba(255,255,255,.045); user-select: none; }
+.sidebar { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; padding: 45px 12px 12px; background: linear-gradient(150deg, color-mix(in srgb, var(--space-color) 24%, #27232d), #24212a 58%); border-right: 1px solid rgba(255,255,255,.045); user-select: none; }
 .drag-strip { position: absolute; inset: 0 0 auto; height: 42px; -webkit-app-region: drag; }
 .sidebar-header { height: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 6px 7px; }
 .space-name, .icon-button, .search-button, .tab-row, .space-pill, .add-space, .location-pill, .import-button, .favorite-tile, .folder-row, .section-heading button, .panel-heading button, .panel-row, .permission-card button, .zoom-controls button, .find-bar button { border: 0; cursor: default; }
@@ -18,7 +18,7 @@ button { color: inherit; }
 .search-button { display: flex; align-items: center; gap: 9px; height: 35px; padding: 0 10px; border-radius: 9px; background: rgba(255,255,255,.075); color: rgba(255,255,255,.6); text-align: left; }
 .search-button span { flex: 1; overflow: hidden; white-space: nowrap; }
 kbd { padding: 2px 5px; border-radius: 5px; background: rgba(0,0,0,.16); font-size: 11px; }
-.sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -3px; padding: 0 3px 12px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
+.sidebar-scroll { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; margin: 0 -3px; padding: 0 3px 12px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
 .tab-section { margin-top: 17px; }
 .regular-tabs { min-height: 72px; }
 .section-label { margin: 0 9px 6px; color: rgba(255,255,255,.36); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; }
@@ -115,6 +115,8 @@ kbd { padding: 2px 5px; border-radius: 5px; background: rgba(0,0,0,.16); font-si
 .zoom-controls button:hover { color: white; background: rgba(255,255,255,.06); }
 .download-toolbar { position: relative; }
 .download-toolbar i { position: absolute; right: 4px; top: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--space-color); box-shadow: 0 0 5px var(--space-color); }
+.mini-player-toolbar { position: relative; }
+.mini-player-toolbar.playing i { position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: #64d9b1; box-shadow: 0 0 7px rgba(100,217,177,.8); }
 .archive-toolbar { position: relative; }
 .archive-toolbar i { position: absolute; right: 0; top: -1px; min-width: 13px; height: 13px; display: grid; place-items: center; padding: 0 3px; border-radius: 7px; background: var(--space-color); color: #fff; font-size: 7px; font-style: normal; }
 .find-bar { display: flex; align-items: center; justify-self: end; width: min(430px, calc(100% - 20px)); height: 33px; margin: 1px 4px 5px 0; padding: 0 5px 0 10px; border-radius: 9px; background: rgba(28,26,32,.92); border: 1px solid rgba(255,255,255,.09); box-shadow: 0 5px 18px rgba(0,0,0,.22); }

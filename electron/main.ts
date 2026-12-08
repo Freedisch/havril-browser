@@ -1,10 +1,19 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, WebContentsView } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, WebContentsView, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { BrowserDatabase } from './database';
 import { parseArcSidebar } from './arc-importer';
+import {
+  ENTER_VIDEO_PICTURE_IN_PICTURE_SCRIPT,
+  EXIT_VIDEO_PICTURE_IN_PICTURE_SCRIPT,
+  INSPECT_VIDEO_SCRIPT,
+  MINI_PLAYER_ENABLED_PREFERENCE,
+  parseMiniPlayerEnabled,
+  rankVideoCandidates,
+  type VideoCandidateMetrics
+} from './mini-player';
 import { resolveNavigationInput } from './navigation';
 import type { BrowserState, BrowserTab, DownloadEntry, FindResult, PermissionRequest } from './types';
 
@@ -25,6 +34,14 @@ const views = new Map<string, WebContentsView>();
 const configuredPartitions = new Set<string>();
 let findResult: FindResult | undefined;
 let pendingPermission: { request: PermissionRequest; callback: (allow: boolean) => void } | undefined;
+let miniPlayerEnabled = true;
+let miniPlayerTabId: string | undefined;
+let automaticMiniPlayerTabId: string | undefined;
+let pendingAutomaticMiniPlayerRequest: { tabId: string; generation: number } | undefined;
+let miniPlayerRequest: Promise<boolean> | undefined;
+let miniPlayerRequestTabId: string | undefined;
+let miniPlayerRequestGeneration = 0;
+let windowBlurTimer: NodeJS.Timeout | undefined;
 
 if (process.env.NORTHSTAR_CAPTURE_PATH) {
   app.setPath('userData', join(app.getPath('temp'), 'northstar-capture-profile'));
@@ -67,12 +84,136 @@ function browserState(): BrowserState {
     canGoBack: contents?.navigationHistory.canGoBack() ?? false,
     canGoForward: contents?.navigationHistory.canGoForward() ?? false,
     loading: contents?.isLoading() ?? false,
-    zoomFactor: contents?.getZoomFactor() ?? 1
+    zoomFactor: contents?.getZoomFactor() ?? 1,
+    miniPlayerEnabled, miniPlayerTabId
   };
 }
 
 function publishState() {
   if (!window?.isDestroyed()) window.webContents.send('browser:state', browserState());
+}
+
+function tabIdForWebContentsId(webContentsId: number) {
+  return [...views].find(([, view]) => view.webContents.id === webContentsId)?.[0];
+}
+
+function isVideoCandidateMetrics(value: unknown): value is VideoCandidateMetrics {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<VideoCandidateMetrics>;
+  return typeof candidate.visibleArea === 'number' && Number.isFinite(candidate.visibleArea) && candidate.visibleArea > 0
+    && typeof candidate.width === 'number' && typeof candidate.height === 'number'
+    && typeof candidate.audible === 'boolean' && typeof candidate.active === 'boolean';
+}
+
+async function rankedVideoFrames(view: WebContentsView) {
+  if (view.webContents.isDestroyed()) return [];
+  const inspected = await Promise.all(view.webContents.mainFrame.framesInSubtree.map(async (frame) => {
+    try {
+      const metrics = await frame.executeJavaScript(INSPECT_VIDEO_SCRIPT);
+      return isVideoCandidateMetrics(metrics) ? { frame, ...metrics } : undefined;
+    } catch {
+      return undefined;
+    }
+  }));
+  return rankVideoCandidates(inspected.filter((candidate): candidate is VideoCandidateMetrics & { frame: WebFrameMain } => Boolean(candidate)));
+}
+
+function miniPlayerRequestIsCurrent(tabId: string, generation: number) {
+  return miniPlayerRequestTabId === tabId && miniPlayerRequestGeneration === generation;
+}
+
+function cancelAutomaticMiniPlayerRequest(tabId: string) {
+  if (miniPlayerRequestTabId !== tabId) return;
+  miniPlayerRequestGeneration += 1;
+  miniPlayerRequestTabId = undefined;
+  miniPlayerRequest = undefined;
+  if (pendingAutomaticMiniPlayerRequest?.tabId === tabId) pendingAutomaticMiniPlayerRequest = undefined;
+}
+
+async function performAutomaticMiniPlayerRequest(tabId: string, generation: number) {
+  const view = views.get(tabId);
+  if (!miniPlayerEnabled || !view || view.webContents.isDestroyed() || miniPlayerTabId) return false;
+  const candidates = await rankedVideoFrames(view);
+  if (!miniPlayerRequestIsCurrent(tabId, generation)) return false;
+  if (candidates.some((candidate) => candidate.active)) {
+    miniPlayerTabId = tabId;
+    publishState();
+    return false;
+  }
+  pendingAutomaticMiniPlayerRequest = { tabId, generation };
+  try {
+    for (const candidate of candidates) {
+      if (!miniPlayerRequestIsCurrent(tabId, generation) || (miniPlayerTabId && miniPlayerTabId !== tabId)) return false;
+      try {
+        const entered = await candidate.frame.executeJavaScript(ENTER_VIDEO_PICTURE_IN_PICTURE_SCRIPT, true);
+        if (entered === true) {
+          if (!miniPlayerRequestIsCurrent(tabId, generation)) {
+            try { await candidate.frame.executeJavaScript(EXIT_VIDEO_PICTURE_IN_PICTURE_SCRIPT); } catch { /* Frame navigated. */ }
+            return false;
+          }
+          miniPlayerTabId = tabId;
+          automaticMiniPlayerTabId = tabId;
+          publishState();
+          return true;
+        }
+      } catch {
+        // The frame may navigate between inspection and the PiP request.
+      }
+    }
+    return false;
+  } finally {
+    if (pendingAutomaticMiniPlayerRequest?.tabId === tabId && pendingAutomaticMiniPlayerRequest.generation === generation) pendingAutomaticMiniPlayerRequest = undefined;
+  }
+}
+
+function requestAutomaticMiniPlayer(tabId: string | undefined) {
+  if (!tabId || !miniPlayerEnabled || miniPlayerTabId) return Promise.resolve(false);
+  if (miniPlayerRequest) return miniPlayerRequest;
+  const generation = ++miniPlayerRequestGeneration;
+  miniPlayerRequestTabId = tabId;
+  const request = performAutomaticMiniPlayerRequest(tabId, generation).catch(() => false);
+  miniPlayerRequest = request;
+  void request.finally(() => {
+    if (miniPlayerRequest === request) {
+      miniPlayerRequest = undefined;
+      miniPlayerRequestTabId = undefined;
+    }
+  });
+  return request;
+}
+
+async function requestAutomaticMiniPlayerFromVisibleTabs() {
+  const tabIds = [...new Set([focusedTabId, activeTabId, splitTabId].filter((id): id is string => Boolean(id)))];
+  for (const tabId of tabIds) {
+    if (await requestAutomaticMiniPlayer(tabId)) return true;
+  }
+  return false;
+}
+
+async function exitAutomaticMiniPlayer(tabId: string | undefined) {
+  if (!tabId) return false;
+  cancelAutomaticMiniPlayerRequest(tabId);
+  if (automaticMiniPlayerTabId !== tabId) return false;
+  const view = views.get(tabId);
+  if (view && !view.webContents.isDestroyed()) {
+    await Promise.all(view.webContents.mainFrame.framesInSubtree.map(async (frame) => {
+      try { await frame.executeJavaScript(EXIT_VIDEO_PICTURE_IN_PICTURE_SCRIPT); } catch { /* Frame navigated. */ }
+    }));
+  }
+  if (miniPlayerTabId === tabId) miniPlayerTabId = undefined;
+  if (automaticMiniPlayerTabId === tabId) automaticMiniPlayerTabId = undefined;
+  if (pendingAutomaticMiniPlayerRequest?.tabId === tabId) pendingAutomaticMiniPlayerRequest = undefined;
+  publishState();
+  return true;
+}
+
+function clearMiniPlayerStateForTab(tabId: string) {
+  cancelAutomaticMiniPlayerRequest(tabId);
+  let changed = false;
+  if (miniPlayerTabId === tabId) { miniPlayerTabId = undefined; changed = true; }
+  if (automaticMiniPlayerTabId === tabId) { automaticMiniPlayerTabId = undefined; changed = true; }
+  if (pendingAutomaticMiniPlayerRequest?.tabId === tabId) pendingAutomaticMiniPlayerRequest = undefined;
+  if (changed) publishState();
 }
 
 function updateTabFromView(tab: BrowserTab, view: WebContentsView) {
@@ -171,7 +312,7 @@ function handleShortcut(event: Electron.Event, input: Electron.Input, sourceTabI
 
 function createView(tab: BrowserTab) {
   const partition = `persist:northstar-space-${tab.spaceId}`;
-  const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true } });
+  const view = new WebContentsView({ webPreferences: { partition, preload: join(__dirname, 'page-preload.js'), sandbox: true, contextIsolation: true } });
   view.setBackgroundColor('#16151b');
   view.webContents.setWindowOpenHandler(({ url }) => {
     void createTab(url);
@@ -180,7 +321,7 @@ function createView(tab: BrowserTab) {
   view.webContents.on('before-input-event', (event, input) => handleShortcut(event, input, tab.id));
   view.webContents.on('focus', () => { focusedTabId = tab.id; findResult = undefined; publishState(); });
   view.webContents.on('page-title-updated', (event) => { event.preventDefault(); updateTabFromView(tab, view); });
-  view.webContents.on('did-navigate', () => recordVisit(tab, view));
+  view.webContents.on('did-navigate', () => { clearMiniPlayerStateForTab(tab.id); recordVisit(tab, view); });
   view.webContents.on('did-navigate-in-page', () => recordVisit(tab, view));
   view.webContents.on('did-start-loading', publishState);
   view.webContents.on('did-stop-loading', publishState);
@@ -192,6 +333,7 @@ function createView(tab: BrowserTab) {
     findResult = { activeMatchOrdinal: result.activeMatchOrdinal, matches: result.matches };
     publishState();
   });
+  view.webContents.on('destroyed', () => clearMiniPlayerStateForTab(tab.id));
   configurePartition(partition);
   views.set(tab.id, view);
   void view.webContents.loadURL(tab.url || NEW_TAB_URL);
@@ -202,19 +344,24 @@ function showTab(tabId: string) {
   const tab = database.listTabs().find((candidate) => candidate.id === tabId);
   if (!tab) return;
   if (tab.id === splitTabId && splitView) {
+    void exitAutomaticMiniPlayer(tab.id);
     focusedTabId = tab.id;
     splitView.webContents.focus();
     publishState();
     return;
   }
   if (tab.id === activeTabId && activeView) {
+    void exitAutomaticMiniPlayer(tab.id);
     focusedTabId = tab.id;
     activeView.webContents.focus();
     publishState();
     return;
   }
   if (splitTabId && tab.spaceId !== activeSpaceId) closeSplit();
-  if (activeView) window.contentView.removeChildView(activeView);
+  if (activeView) {
+    void requestAutomaticMiniPlayer(activeTabId);
+    window.contentView.removeChildView(activeView);
+  }
   activeTabId = tab.id;
   focusedTabId = tab.id;
   activeSpaceId = tab.spaceId;
@@ -224,6 +371,7 @@ function showTab(tabId: string) {
   findResult = undefined;
   activeView = views.get(tab.id) ?? createView(tab);
   window.contentView.addChildView(activeView);
+  void exitAutomaticMiniPlayer(tab.id);
   activeView.setVisible(!overlayOpen);
   layoutViews();
   activeView.webContents.focus();
@@ -246,7 +394,10 @@ function openSplit(tabId: string) {
 }
 
 function closeSplit() {
-  if (splitView) window.contentView.removeChildView(splitView);
+  if (splitView) {
+    void requestAutomaticMiniPlayer(splitTabId);
+    window.contentView.removeChildView(splitView);
+  }
   splitView = undefined;
   splitTabId = undefined;
   focusedTabId = activeTabId;
@@ -265,6 +416,10 @@ function createTab(input = '') {
 function removeTab(tabId: string, archive: boolean) {
   const view = views.get(tabId);
   if (view) {
+    if (miniPlayerTabId === tabId) {
+      void exitAutomaticMiniPlayer(tabId);
+      clearMiniPlayerStateForTab(tabId);
+    }
     if (view === activeView || view === splitView) window.contentView.removeChildView(view);
     view.webContents.close();
     views.delete(tabId);
@@ -311,6 +466,19 @@ function restoreTab(tabId: string) {
 }
 
 function installIPC() {
+  ipcMain.on('browser:picture-in-picture-state', (event, active: unknown) => {
+    if (typeof active !== 'boolean') return;
+    const tabId = tabIdForWebContentsId(event.sender.id);
+    if (!tabId) return;
+    if (active) {
+      miniPlayerTabId = tabId;
+      if (pendingAutomaticMiniPlayerRequest?.tabId === tabId) automaticMiniPlayerTabId = tabId;
+    } else if (miniPlayerTabId === tabId) {
+      miniPlayerTabId = undefined;
+      if (automaticMiniPlayerTabId === tabId) automaticMiniPlayerTabId = undefined;
+    }
+    publishState();
+  });
   ipcMain.handle('browser:get-state', () => browserState());
   ipcMain.handle('browser:create-tab', (_event, input?: string) => createTab(input));
   ipcMain.handle('browser:select-tab', (_event, id: string) => showTab(id));
@@ -325,8 +493,8 @@ function installIPC() {
     if (tab) database.updateTab(id, { favorite: !tab.favorite });
     publishState();
   });
-  ipcMain.handle('browser:create-folder', (_event, name: string) => {
-    database.createFolder(activeSpaceId, name.trim() || 'New Folder');
+  ipcMain.handle('browser:create-folder', (_event, name: string, parentId?: string) => {
+    database.createFolder(activeSpaceId, name.trim() || 'New Folder', parentId);
     publishState();
   });
   ipcMain.handle('browser:move-tab', (_event, id: string, folderId: string | null, beforeTabId?: string) => {
@@ -352,12 +520,12 @@ function installIPC() {
     activeSpaceId = space.id; database.setPreference('activeSpaceId', activeSpaceId); createTab();
   });
   ipcMain.handle('browser:import-arc', async () => {
-    const defaultPath = join(app.getPath('appData'), 'Arc');
+    const defaultPath = join(app.getPath('appData'), 'Arc', 'StorableSidebar.json');
     const result = await dialog.showOpenDialog(window, {
-      title: 'Import Arc spaces and tabs', defaultPath,
-      buttonLabel: 'Import', properties: ['openFile'], filters: [{ name: 'Arc Sidebar Archive', extensions: ['json'] }]
+      title: 'Import current Arc sidebar', defaultPath,
+      buttonLabel: 'Import current sidebar', properties: ['openFile'], filters: [{ name: 'Arc Sidebar', extensions: ['json'] }]
     });
-    if (result.canceled || !result.filePaths[0]) return { canceled: true, spaces: 0, tabs: 0 };
+    if (result.canceled || !result.filePaths[0]) return { canceled: true, spaces: 0, folders: 0, tabs: 0 };
     const parsed = parseArcSidebar(JSON.parse(await readFile(result.filePaths[0], 'utf8')));
     const imported = database.importArcSpaces(parsed);
     publishState();
@@ -408,6 +576,13 @@ function installIPC() {
     view.webContents.setZoomFactor(Number(next.toFixed(2)));
     publishState();
   });
+  ipcMain.handle('browser:toggle-mini-player', () => {
+    miniPlayerEnabled = !miniPlayerEnabled;
+    database.setPreference(MINI_PLAYER_ENABLED_PREFERENCE, String(miniPlayerEnabled));
+    if (!miniPlayerEnabled) void exitAutomaticMiniPlayer(automaticMiniPlayerTabId);
+    publishState();
+    return miniPlayerEnabled;
+  });
   ipcMain.handle('browser:respond-permission', (_event, id: string, allow: boolean) => {
     if (!pendingPermission || pendingPermission.request.id !== id) return;
     const callback = pendingPermission.callback;
@@ -448,6 +623,23 @@ async function createWindow() {
   window.moveTop();
   app.focus({ steal: true });
   window.on('resize', () => window.webContents.send('browser:state', browserState()));
+  window.on('blur', () => {
+    if (windowBlurTimer) clearTimeout(windowBlurTimer);
+    windowBlurTimer = setTimeout(() => {
+      windowBlurTimer = undefined;
+      if (!window.isDestroyed() && !window.isFocused()) void requestAutomaticMiniPlayerFromVisibleTabs();
+    }, 180);
+  });
+  window.on('minimize', () => { void requestAutomaticMiniPlayerFromVisibleTabs(); });
+  window.on('focus', () => {
+    if (windowBlurTimer) clearTimeout(windowBlurTimer);
+    windowBlurTimer = undefined;
+    if (automaticMiniPlayerTabId === activeTabId || automaticMiniPlayerTabId === splitTabId) void exitAutomaticMiniPlayer(automaticMiniPlayerTabId);
+  });
+  window.on('closed', () => {
+    if (windowBlurTimer) clearTimeout(windowBlurTimer);
+    windowBlurTimer = undefined;
+  });
   window.webContents.on('before-input-event', handleShortcut);
   const rememberedSpace = database.getPreference('activeSpaceId');
   activeSpaceId = database.listSpaces().some((space) => space.id === rememberedSpace) ? rememberedSpace! : database.listSpaces()[0].id;
@@ -495,6 +687,26 @@ async function createWindow() {
       const image = await window.webContents.capturePage();
       await writeFile(process.env.NORTHSTAR_CAPTURE_PATH!, image.toPNG());
       if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1') {
+        const sidebarScrollCheck = await window.webContents.executeJavaScript(`(() => {
+          const sidebar = document.querySelector('.sidebar');
+          const scroller = document.querySelector('.sidebar-scroll');
+          if (!(sidebar instanceof HTMLElement) || !(scroller instanceof HTMLElement)) return { constrained: false, overflow: false, moved: false };
+          const previousScrollTop = scroller.scrollTop;
+          const probe = document.createElement('div');
+          probe.style.height = '3000px';
+          probe.style.flex = 'none';
+          probe.dataset.scrollProbe = 'true';
+          scroller.append(probe);
+          const constrained = sidebar.getBoundingClientRect().height <= innerHeight;
+          const overflow = scroller.scrollHeight > scroller.clientHeight;
+          scroller.scrollTop = 200;
+          const moved = scroller.scrollTop > 0;
+          probe.remove();
+          scroller.scrollTop = previousScrollTop;
+          return { constrained, overflow, moved };
+        })()`);
+        console.log('Sidebar scroll diagnostics', sidebarScrollCheck);
+        if (Object.values(sidebarScrollCheck).some((value) => !value)) throw new Error('Sidebar scroll runtime check failed');
         const commandTestInput = process.env.NORTHSTAR_NAVIGATION_CHECK_URL ?? 'example.com';
         const expectedNavigation = normalizeInput(commandTestInput);
         const commandInputCheck = await window.webContents.executeJavaScript(`(async () => {
@@ -534,6 +746,37 @@ async function createWindow() {
           await writeFile(pageCapturePath, pageImage.toPNG());
         }
         await focusedView()?.webContents.loadURL(NEW_TAB_URL);
+        const miniPlayerFixtureReady = await focusedView()?.webContents.executeJavaScript(`(() => {
+          const video = document.createElement('video');
+          video.id = 'northstar-mini-player-fixture';
+          video.style.cssText = 'display:block;width:640px;height:360px';
+          Object.defineProperties(video, {
+            paused: { configurable: true, value: false },
+            ended: { configurable: true, value: false },
+            readyState: { configurable: true, value: HTMLMediaElement.HAVE_ENOUGH_DATA },
+            disablePictureInPicture: { configurable: true, value: false }
+          });
+          Object.defineProperty(document, 'pictureInPictureEnabled', { configurable: true, value: true });
+          Object.defineProperty(video, 'requestPictureInPicture', { configurable: true, value: async () => {
+            window.__northstarMiniPlayerRequested = true;
+            return video;
+          } });
+          document.body.append(video);
+          return video.getBoundingClientRect().width >= 120;
+        })()`);
+        const previousMiniPlayerEnabled = miniPlayerEnabled;
+        miniPlayerEnabled = true;
+        const miniPlayerRequested = await requestAutomaticMiniPlayer(activeTabId);
+        const miniPlayerScriptInvoked = await focusedView()?.webContents.executeJavaScript(`Boolean(window.__northstarMiniPlayerRequested)`);
+        if (activeTabId) clearMiniPlayerStateForTab(activeTabId);
+        miniPlayerEnabled = previousMiniPlayerEnabled;
+        await focusedView()?.webContents.executeJavaScript(`(() => {
+          document.querySelector('#northstar-mini-player-fixture')?.remove();
+          delete window.__northstarMiniPlayerRequested;
+          delete document.pictureInPictureEnabled;
+        })()`);
+        console.log('Mini-player diagnostics', { fixtureReady: miniPlayerFixtureReady, requested: miniPlayerRequested, scriptInvoked: miniPlayerScriptInvoked });
+        if (!miniPlayerFixtureReady || !miniPlayerRequested || !miniPlayerScriptInvoked) throw new Error('Mini-player runtime check failed');
         console.log('Command bar diagnostics', { ...commandInputCheck, pageHidden, submitted: navigationSubmitted, loaded: navigationLoaded, closed: commandClosed, pageRestored: !overlayOpen });
         if (!commandInputCheck.open || !commandInputCheck.focused || !commandInputCheck.typed || !pageHidden || !navigationSubmitted || (process.env.NORTHSTAR_NAVIGATION_CHECK_URL && !navigationLoaded) || !commandClosed || overlayOpen) throw new Error('Command bar runtime check failed');
         const organizationCheck = await window.webContents.executeJavaScript(`(async () => {
@@ -570,7 +813,7 @@ async function createWindow() {
         const workspaceCheck = await window.webContents.executeJavaScript(`(async () => {
           const initial = await window.northstar.getState();
           const splitTarget = initial.tabs.find((tab) => tab.spaceId === initial.activeSpaceId && tab.id !== initial.activeTabId);
-          if (!splitTarget || !initial.activeTabId) return { split: false, focused: false, closed: false, archived: false, restored: false, renamed: false, deleted: false };
+          if (!splitTarget || !initial.activeTabId) return { split: false, focused: false, closed: false, archived: false, restored: false, nested: false, renamed: false, promoted: false, deleted: false };
           await window.northstar.openSplit(splitTarget.id);
           const splitState = await window.northstar.getState();
           const split = splitState.splitTabId === splitTarget.id;
@@ -583,27 +826,41 @@ async function createWindow() {
           const restored = (await window.northstar.getState()).tabs.some((tab) => tab.id === splitTarget.id);
           await window.northstar.createFolder('Runtime folder');
           const folder = (await window.northstar.getState()).folders.find((candidate) => candidate.name === 'Runtime folder');
-          if (!folder) return { split, focused, closed, archived, restored, renamed: false, deleted: false };
+          if (!folder) return { split, focused, closed, archived, restored, nested: false, renamed: false, promoted: false, deleted: false };
+          await window.northstar.createFolder('Runtime child folder', folder.id);
+          const childFolder = (await window.northstar.getState()).folders.find((candidate) => candidate.name === 'Runtime child folder');
+          const nested = childFolder?.parentId === folder.id;
           await window.northstar.renameFolder(folder.id, 'Renamed runtime folder');
           const renamed = (await window.northstar.getState()).folders.some((candidate) => candidate.id === folder.id && candidate.name === 'Renamed runtime folder');
           await window.northstar.deleteFolder(folder.id);
-          const deleted = !(await window.northstar.getState()).folders.some((candidate) => candidate.id === folder.id);
-          return { split, focused, closed, archived, restored, renamed, deleted };
+          const afterDelete = await window.northstar.getState();
+          const promoted = Boolean(childFolder) && !afterDelete.folders.find((candidate) => candidate.id === childFolder.id)?.parentId;
+          const deleted = !afterDelete.folders.some((candidate) => candidate.id === folder.id);
+          if (childFolder) await window.northstar.deleteFolder(childFolder.id);
+          return { split, focused, closed, archived, restored, nested, renamed, promoted, deleted };
         })()`);
         console.log('Workspace diagnostics', workspaceCheck);
         if (Object.values(workspaceCheck).some((value) => !value)) throw new Error('Workspace runtime check failed');
-        if (!database.listSpaces().some((space) => space.name === 'Import verification')) {
-          database.importArcSpaces([{ name: 'Import verification', tabs: [
-            { title: 'Imported favorite', url: 'https://example.com/', pinned: false, favorite: true, lastActiveAt: Date.now() },
-            { title: 'Imported folder tab', url: 'https://example.org/', pinned: true, favorite: false, folderName: 'Imported folder', lastActiveAt: Date.now() }
+        if (!database.listSpaces().some((space) => space.name === 'Import hierarchy verification')) {
+          database.importArcSpaces([{ name: 'Import hierarchy verification', folders: [
+            { sourceId: 'import-folder', name: 'Imported folder', pinned: true, position: 1 },
+            { sourceId: 'import-nested-folder', name: 'Imported nested folder', parentSourceId: 'import-folder', pinned: true, position: 0 }
+          ], tabs: [
+            { title: 'Imported favorite', url: 'https://example.com/', pinned: false, favorite: true, position: 0, lastActiveAt: Date.now() },
+            { title: 'Imported folder tab', url: 'https://example.org/', pinned: true, favorite: false, folderSourceId: 'import-nested-folder', position: 0, lastActiveAt: Date.now() }
           ] }]);
         }
-        const importedSpace = database.listSpaces().find((space) => space.name === 'Import verification');
+        const importedSpace = database.listSpaces().find((space) => space.name === 'Import hierarchy verification');
         const importedTabs = database.listTabs().filter((tab) => tab.spaceId === importedSpace?.id);
         const importedFolder = database.listFolders().find((folder) => folder.spaceId === importedSpace?.id && folder.name === 'Imported folder');
-        const importCheck = { favorite: importedTabs.some((tab) => tab.favorite), folder: importedTabs.some((tab) => tab.folderId === importedFolder?.id) };
+        const importedNestedFolder = database.listFolders().find((folder) => folder.spaceId === importedSpace?.id && folder.name === 'Imported nested folder');
+        const importCheck = {
+          favorite: importedTabs.some((tab) => tab.favorite),
+          nestedFolder: importedNestedFolder?.parentId === importedFolder?.id,
+          nestedTab: importedTabs.some((tab) => tab.folderId === importedNestedFolder?.id)
+        };
         console.log('Import persistence diagnostics', importCheck);
-        if (!importCheck.favorite || !importCheck.folder) throw new Error('Import persistence check failed');
+        if (Object.values(importCheck).some((value) => !value)) throw new Error('Import persistence check failed');
       }
       if (process.env.NORTHSTAR_CAPTURE_AND_QUIT === '1') app.quit();
     }, 750);
@@ -613,6 +870,7 @@ async function createWindow() {
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   database = new BrowserDatabase();
+  miniPlayerEnabled = parseMiniPlayerEnabled(database.getPreference(MINI_PLAYER_ENABLED_PREFERENCE));
   installIPC();
   await createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) void createWindow(); });
@@ -620,6 +878,8 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('before-quit', () => {
+  if (windowBlurTimer) clearTimeout(windowBlurTimer);
+  windowBlurTimer = undefined;
   pendingPermission?.callback(false);
   pendingPermission = undefined;
 });
