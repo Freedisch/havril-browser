@@ -48,6 +48,7 @@ export class BrowserDatabase {
         position INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS pending_space_cleanup (space_id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS preferences (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -133,9 +134,43 @@ export class BrowserDatabase {
 
   createSpace(name: string, color: string): Space {
     const id = randomUUID();
-    const position = this.listSpaces().length;
+    const { position } = this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS position FROM spaces').get() as { position: number };
     this.db.prepare('INSERT INTO spaces (id, name, color, position) VALUES (?, ?, ?, ?)').run(id, name, color, position);
     return { id, name, color, position };
+  }
+
+  deleteSpace(id: string, newTabURL: string) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const spaces = this.listSpaces();
+      const index = spaces.findIndex((space) => space.id === id);
+      if (index < 0) throw new Error('Space no longer exists');
+      this.db.prepare('DELETE FROM spaces WHERE id = ?').run(id);
+      this.db.prepare('INSERT INTO pending_space_cleanup (space_id) VALUES (?)').run(id);
+      let nextTabId: string | undefined;
+      if (this.getPreference('activeSpaceId') === id || spaces.length === 1) {
+        const next = spaces[index + 1] ?? spaces[index - 1] ?? this.createSpace('Personal', '#9b8afb');
+        const recent = this.db.prepare('SELECT id FROM tabs WHERE space_id = ? AND archived = 0 ORDER BY last_active_at DESC LIMIT 1')
+          .get(next.id) as { id: string } | undefined;
+        nextTabId = recent?.id ?? this.createTab(next.id, newTabURL).id;
+        this.setPreference('activeSpaceId', next.id);
+        this.setPreference('activeTabId', nextTabId);
+        this.setPreference('splitTabId', '');
+      }
+      this.db.exec('COMMIT');
+      return nextTabId;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  pendingSpaceCleanup() {
+    return this.db.prepare('SELECT space_id FROM pending_space_cleanup').all().map((row) => String(row.space_id));
+  }
+
+  finishSpaceCleanup(id: string) {
+    this.db.prepare('DELETE FROM pending_space_cleanup WHERE space_id = ?').run(id);
   }
 
   createTab(spaceId: string, url: string): BrowserTab {

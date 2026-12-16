@@ -136,3 +136,13 @@ kbd { padding: 2px 5px; border-radius: 5px; background: rgba(0,0,0,.16); font-si
 .toast { position: fixed; z-index: 80; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 10px 15px; border-radius: 10px; background: rgba(35,32,40,.96); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 12px 35px rgba(0,0,0,.35); font-size: 13px; }
 .spin { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.name-dialog { width: min(360px, 90vw); padding: 20px; color: #eee; background: #2b2831; border: 1px solid rgba(255,255,255,.13); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.4); }
+.name-dialog::backdrop { background: rgba(10,9,12,.5); }
+.name-dialog form { display: grid; gap: 14px; }
+.name-dialog label { font-weight: 650; }
+.name-dialog input { width: 100%; padding: 8px; color: inherit; background: #211e26; border: 1px solid rgba(255,255,255,.25); border-radius: 6px; }
+.name-dialog input:focus-visible { outline: 2px solid var(--space-color); }
+.name-dialog form > div { display: flex; justify-content: flex-end; gap: 8px; }
+.name-dialog button { padding: 6px 12px; background: #413c49; border: 0; border-radius: 6px; }
+.name-dialog button[type=submit] { background: var(--space-color); color: #16151b; }
+.name-dialog button:disabled { opacity: .45; }

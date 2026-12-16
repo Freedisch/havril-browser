@@ -1,6 +1,6 @@
-# Northstar
+# Havril Browser
 
-Northstar is an independent, local-first, sidebar-first desktop browser inspired by the interaction model of Arc. It is a clean-room implementation and does not contain Arc source code.
+Havril is an independent, local-first, sidebar-first desktop browser inspired by the interaction model of Arc. It is a clean-room implementation and does not contain Arc source code.
 
 ## Current milestone
 
@@ -10,7 +10,7 @@ Northstar is an independent, local-first, sidebar-first desktop browser inspired
 - Two-page split view with independent pane focus and restored split sessions
 - Restoreable tab archive plus folder rename/delete actions
 - Right-click or use a tab’s ellipsis menu for split, favorite, pin, archive, and permanent-close actions
-- Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Northstar window
+- Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
 - Command bar (`⌘L`), find in page (`⌘F`), new tab (`⌘T`), navigation, reload, zoom, and session restoration
 - Local SQLite storage in the Electron user-data directory
 - Local browsing history and a download manager that saves into the system Downloads folder
@@ -34,14 +34,14 @@ To compile a standalone Apple-silicon macOS app:
 
 ```bash
 npm run package:mac
-open release/Northstar-darwin-arm64/Northstar.app
+open release/Havril-darwin-arm64/Havril.app
 ```
 
 The packaging command applies an ad-hoc local signature so the app is runnable on this Mac. Distribution-grade signing and notarization require your own Apple Developer identity.
 
 ## Data ownership
 
-The editable source code is this directory; renderer code is in `src/` and the Electron/Chromium runtime is in `electron/`. Browser organization, history, and download metadata live in `northstar.sqlite`. Chromium cookies and site storage use per-space Electron session partitions. The Arc importer defaults to the current `StorableSidebar.json`, reads it without modifying Arc, and copies only Space presentation, sidebar hierarchy, favorites, folder names, and HTTP(S) tab titles, URLs, activity times, placement, and ordering. Empty and nested folders are retained. Arc split-view wrappers are imported as adjacent sibling tabs because Northstar manages split view independently. Passwords, cookies, encryption keys, sessions, and WebAuthn credentials are never copied.
+The editable source code is this directory; renderer code is in `src/` and the Electron/Chromium runtime is in `electron/`. Browser organization, history, and download metadata live in `northstar.sqlite`. Chromium cookies and site storage use per-space Electron session partitions. The Arc importer defaults to the current `StorableSidebar.json`, reads it without modifying Arc, and copies only Space presentation, sidebar hierarchy, favorites, folder names, and HTTP(S) tab titles, URLs, activity times, placement, and ordering. Empty and nested folders are retained. Arc split-view wrappers are imported as adjacent sibling tabs because Havril manages split view independently. Passwords, cookies, encryption keys, sessions, and WebAuthn credentials are never copied.
 
 Automatic mini-player is enabled by default and can be toggled with the Picture-in-Picture button in the toolbar. It selects the largest visible, actively playing HTML5 video, uses Chromium's native Picture-in-Picture window, and returns the video to its page when the source tab becomes visible again. Sites can disable Picture-in-Picture, and canvas-rendered or some DRM-protected video may not be eligible.
 

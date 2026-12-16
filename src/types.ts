@@ -24,12 +24,13 @@ export interface NorthstarAPI {
   toggleMiniPlayer(): Promise<boolean>;
   respondPermission(id: string, allow: boolean): Promise<void>;
   revealDownload(path: string): Promise<void>;
+  showSpaceActions(id: string): void;
   createSpace(name: string): Promise<void>; selectSpace(id: string): Promise<void>; navigate(input: string): Promise<void>;
   importArc(): Promise<{ canceled: boolean; spaces: number; folders: number; tabs: number }>;
   goBack(): Promise<void>; goForward(): Promise<void>; reload(): Promise<void>;
   setContentBounds(bounds: { x: number; y: number; width: number; height: number }): void;
   setOverlayOpen(open: boolean): void;
-  onState(callback: (state: BrowserState) => void): () => void; onFocusCommandBar(callback: () => void): () => void;
+  onState(callback: (state: BrowserState) => void): () => void; onFocusCommandBar(callback: (address: string) => void): () => void;
   onFocusFind(callback: () => void): () => void;
 }
 

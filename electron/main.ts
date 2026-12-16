@@ -17,7 +17,11 @@ import {
 import { resolveNavigationInput } from './navigation';
 import type { BrowserState, BrowserTab, DownloadEntry, FindResult, PermissionRequest } from './types';
 
-const NEW_TAB_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><title>New Tab</title><meta name="color-scheme" content="dark"><style>body{margin:0;background:#16151b;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100vh}main{text-align:center}h1{font-size:38px;margin:0 0 10px}p{color:#999}</style></head><body><main><h1>Northstar</h1><p>Press ⌘L to go somewhere.</p></main></body></html>`);
+function newTabURL(name: string) {
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><title>New Tab</title><meta name="color-scheme" content="dark"><style>body{margin:0;background:#16151b;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100vh}main{text-align:center}h1{font-size:38px;margin:0 0 10px}p{color:#999}</style></head><body><main><h1>${name}</h1><p>Press ⌘L to go somewhere.</p></main></body></html>`);
+}
+const NEW_TAB_URL = newTabURL('Havril');
+const LEGACY_NEW_TAB_URL = newTabURL('Northstar');
 
 let window: BrowserWindow;
 let database: BrowserDatabase;
@@ -33,7 +37,7 @@ let captureNavigationRequest = '';
 const views = new Map<string, WebContentsView>();
 const configuredPartitions = new Set<string>();
 let findResult: FindResult | undefined;
-let pendingPermission: { request: PermissionRequest; callback: (allow: boolean) => void } | undefined;
+let pendingPermission: { partition: string; request: PermissionRequest; callback: (allow: boolean) => void } | undefined;
 let miniPlayerEnabled = true;
 let miniPlayerTabId: string | undefined;
 let automaticMiniPlayerTabId: string | undefined;
@@ -44,7 +48,21 @@ let miniPlayerRequestGeneration = 0;
 let windowBlurTimer: NodeJS.Timeout | undefined;
 
 if (process.env.NORTHSTAR_CAPTURE_PATH) {
-  app.setPath('userData', join(app.getPath('temp'), 'northstar-capture-profile'));
+  const captureProfile = join(app.getPath('temp'), 'havril-capture-profile');
+  app.setPath('userData', captureProfile);
+  app.setPath('sessionData', captureProfile);
+} else {
+  // Reuse an existing installation's database and Chromium partitions in place.
+  const appData = app.getPath('appData');
+  const currentProfile = app.getPath('userData');
+  const hasDatabase = (profile: string) => existsSync(join(profile, 'data', 'northstar.sqlite'));
+  if (!app.commandLine.hasSwitch('user-data-dir') && currentProfile === join(appData, 'Havril') && !hasDatabase(currentProfile)) {
+    const previousProfile = ['Northstar', 'arc-independent'].map((name) => join(appData, name)).find(hasDatabase);
+    if (previousProfile) {
+      app.setPath('userData', previousProfile);
+      app.setPath('sessionData', previousProfile);
+    }
+  }
 }
 
 function normalizeInput(input: string) {
@@ -255,7 +273,7 @@ function configurePartition(partition: string) {
           type: 'question',
           title: 'Choose a passkey',
           message: `Choose a passkey for ${details.relyingPartyId}`,
-          detail: 'Northstar receives only the selected credential identifier. Your private key remains in its authenticator.',
+          detail: 'Havril receives only the selected credential identifier. Your private key remains in its authenticator.',
           buttons: [...labels, 'Cancel'],
           cancelId: labels.length,
           defaultId: 0,
@@ -272,7 +290,7 @@ function configurePartition(partition: string) {
     let origin = details.requestingUrl || webContents.getURL();
     try { origin = new URL(origin).origin; } catch { origin = 'Unknown site'; }
     const request = { id: randomUUID(), permission, origin };
-    pendingPermission = { request, callback };
+    pendingPermission = { partition, request, callback };
     publishState();
   });
   partitionSession.on('will-download', (_event, item) => {
@@ -293,25 +311,37 @@ function configurePartition(partition: string) {
   });
 }
 
+function focusAddressBar(address: string) {
+  overlayOpen = true;
+  setPageViewsVisible(false);
+  window.webContents.focus();
+  window.webContents.send('browser:focus-command-bar', address);
+}
+
+function newTabForInput() {
+  const tab = createTab();
+  focusAddressBar('');
+  return tab;
+}
+
 function handleShortcut(event: Electron.Event, input: Electron.Input, sourceTabId = focusedTabId) {
-  if (!input.meta || input.type !== 'keyDown') return;
+  if (!input.meta || input.shift || input.alt || input.control || input.type !== 'keyDown') return;
   const key = input.key.toLowerCase();
   if (sourceTabId) focusedTabId = sourceTabId;
   if (key === 'l') {
     event.preventDefault();
-    overlayOpen = true;
-    setPageViewsVisible(false);
-    window.webContents.focus();
-    window.webContents.send('browser:focus-command-bar');
-    publishState();
+    const url = focusedView()?.webContents.getURL();
+    focusAddressBar(url && url !== NEW_TAB_URL ? url : '');
   }
   if (key === 'f') { event.preventDefault(); window.webContents.focus(); window.webContents.send('browser:focus-find'); publishState(); }
-  if (key === 't') { event.preventDefault(); createTab(); }
+  if (key === 't') { event.preventDefault(); newTabForInput(); }
   if (key === 'w' && sourceTabId) { event.preventDefault(); closeTab(sourceTabId); }
 }
 
+function spacePartition(id: string) { return `persist:northstar-space-${id}`; }
+
 function createView(tab: BrowserTab) {
-  const partition = `persist:northstar-space-${tab.spaceId}`;
+  const partition = spacePartition(tab.spaceId);
   const view = new WebContentsView({ webPreferences: { partition, preload: join(__dirname, 'page-preload.js'), sandbox: true, contextIsolation: true } });
   view.setBackgroundColor('#16151b');
   view.webContents.setWindowOpenHandler(({ url }) => {
@@ -336,7 +366,7 @@ function createView(tab: BrowserTab) {
   view.webContents.on('destroyed', () => clearMiniPlayerStateForTab(tab.id));
   configurePartition(partition);
   views.set(tab.id, view);
-  void view.webContents.loadURL(tab.url || NEW_TAB_URL);
+  void view.webContents.loadURL(tab.url && tab.url !== LEGACY_NEW_TAB_URL ? tab.url : NEW_TAB_URL).catch(() => undefined);
   return view;
 }
 
@@ -465,6 +495,48 @@ function restoreTab(tabId: string) {
   showTab(tabId);
 }
 
+async function clearDeletedSpaceData(id: string) {
+  await session.fromPartition(spacePartition(id)).clearData();
+  database.finishSpaceCleanup(id);
+}
+
+async function confirmDeleteSpace(id: string) {
+  const spaces = database.listSpaces();
+  const space = spaces.find((candidate) => candidate.id === id);
+  if (!space || window.isDestroyed()) return;
+  const detail = 'This permanently deletes its tabs (including archived tabs), folders, cookies, and site data.';
+  const choice = dialog.showMessageBoxSync(window, {
+    type: 'warning', message: `Delete “${space.name}”?`,
+    detail: spaces.length === 1 ? `${detail} A new Personal space will open.` : detail,
+    buttons: ['Cancel', 'Delete Space'], defaultId: 0, cancelId: 0, noLink: true
+  });
+  if (choice !== 1) return;
+
+  const partition = spacePartition(id);
+  const targetSession = session.fromPartition(partition);
+  const nextTabId = database.deleteSpace(id, NEW_TAB_URL);
+  if (pendingPermission?.partition === partition) {
+    pendingPermission.callback(false);
+    pendingPermission = undefined;
+  }
+  if (nextTabId) {
+    if (activeView) window.contentView.removeChildView(activeView);
+    if (splitView) window.contentView.removeChildView(splitView);
+    activeView = splitView = undefined;
+    focusedTabId = activeTabId = splitTabId = undefined;
+  }
+  for (const [tabId, view] of views) {
+    if (view.webContents.session !== targetSession) continue;
+    views.delete(tabId);
+    clearMiniPlayerStateForTab(tabId);
+    view.webContents.close();
+  }
+  configuredPartitions.delete(partition);
+  if (nextTabId) showTab(nextTabId);
+  else publishState();
+  await clearDeletedSpaceData(id);
+}
+
 function installIPC() {
   ipcMain.on('browser:picture-in-picture-state', (event, active: unknown) => {
     if (typeof active !== 'boolean') return;
@@ -480,7 +552,7 @@ function installIPC() {
     publishState();
   });
   ipcMain.handle('browser:get-state', () => browserState());
-  ipcMain.handle('browser:create-tab', (_event, input?: string) => createTab(input));
+  ipcMain.handle('browser:create-tab', (_event, input?: string) => input === undefined ? newTabForInput() : createTab(input));
   ipcMain.handle('browser:select-tab', (_event, id: string) => showTab(id));
   ipcMain.handle('browser:close-tab', (_event, id: string) => closeTab(id));
   ipcMain.handle('browser:toggle-pin', (_event, id: string) => {
@@ -514,10 +586,20 @@ function installIPC() {
   ipcMain.handle('browser:restore-tab', (_event, id: string) => restoreTab(id));
   ipcMain.handle('browser:open-split', (_event, id: string) => openSplit(id));
   ipcMain.handle('browser:close-split', () => closeSplit());
+  ipcMain.on('browser:space-actions', (event, id: string) => {
+    if (window.isDestroyed() || event.sender !== window.webContents) return;
+    Menu.buildFromTemplate([{ label: 'Delete Space…', click: () => {
+      void confirmDeleteSpace(id).catch((error) => {
+        dialog.showErrorBox('Space deletion', database.pendingSpaceCleanup().includes(id)
+          ? 'The space was deleted. Havril will retry clearing its site data at next launch.'
+          : String(error));
+      });
+    } }]).popup({ window });
+  });
   ipcMain.handle('browser:create-space', (_event, name: string) => {
     const colors = ['#9b8afb', '#ef8d75', '#57bba7', '#e4b95e', '#70a6e8'];
     const space = database.createSpace(name.trim() || 'New Space', colors[database.listSpaces().length % colors.length]);
-    activeSpaceId = space.id; database.setPreference('activeSpaceId', activeSpaceId); createTab();
+    showTab(database.createTab(space.id, NEW_TAB_URL).id);
   });
   ipcMain.handle('browser:import-arc', async () => {
     const defaultPath = join(app.getPath('appData'), 'Arc', 'StorableSidebar.json');
@@ -532,10 +614,9 @@ function installIPC() {
     return { canceled: false, ...imported };
   });
   ipcMain.handle('browser:select-space', (_event, id: string) => {
-    if (splitTabId) closeSplit();
-    activeSpaceId = id; database.setPreference('activeSpaceId', id);
+    if (id === activeSpaceId || !database.listSpaces().some((space) => space.id === id)) return;
     const tab = database.listTabs().filter((candidate) => candidate.spaceId === id).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0];
-    tab ? showTab(tab.id) : createTab();
+    showTab(tab?.id ?? database.createTab(id, NEW_TAB_URL).id);
   });
   ipcMain.handle('browser:navigate', (_event, input: string) => {
     const target = normalizeInput(input);
@@ -639,6 +720,17 @@ async function createWindow() {
   window.on('closed', () => {
     if (windowBlurTimer) clearTimeout(windowBlurTimer);
     windowBlurTimer = undefined;
+    pendingPermission?.callback(false);
+    pendingPermission = undefined;
+    activeView = splitView = undefined;
+    activeTabId = splitTabId = focusedTabId = undefined;
+    findResult = undefined;
+    overlayOpen = false;
+    for (const [tabId, view] of views) {
+      clearMiniPlayerStateForTab(tabId);
+      if (!view.webContents.isDestroyed()) view.webContents.close();
+    }
+    views.clear();
   });
   window.webContents.on('before-input-event', handleShortcut);
   const rememberedSpace = database.getPreference('activeSpaceId');
@@ -657,13 +749,14 @@ async function createWindow() {
   }
   if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1') {
     const fixtureTab = database.listTabs().find((candidate) => candidate.spaceId === activeSpaceId)!;
-    database.recordHistory(fixtureTab.id, 'https://northstar.local/welcome', 'Northstar welcome');
+    database.recordHistory(fixtureTab.id, 'https://havril.local/welcome', 'Havril welcome');
     database.upsertDownload({
-      id: 'capture-download', url: 'https://northstar.local/guide.pdf', filename: 'northstar-guide.pdf',
-      path: join(app.getPath('downloads'), 'northstar-guide.pdf'), state: 'completed', totalBytes: 1_572_864,
+      id: 'capture-download', url: 'https://havril.local/guide.pdf', filename: 'havril-guide.pdf',
+      path: join(app.getPath('downloads'), 'havril-guide.pdf'), state: 'completed', totalBytes: 1_572_864,
       receivedBytes: 1_572_864, startedAt: Date.now(), updatedAt: Date.now()
     });
     pendingPermission = {
+      partition: spacePartition(activeSpaceId),
       request: { id: 'capture-permission', permission: 'microphone', origin: 'https://meet.example' },
       callback: (allowed) => console.log('Permission diagnostic', { allowed })
     };
@@ -801,7 +894,7 @@ async function createWindow() {
           const zoomed = (await window.northstar.getState()).zoomFactor > initial.zoomFactor;
           await window.northstar.setZoom('reset');
           const reset = (await window.northstar.getState()).zoomFactor === 1;
-          await window.northstar.findInPage('Northstar');
+          await window.northstar.findInPage('Havril');
           await new Promise((resolve) => setTimeout(resolve, 100));
           const findMatches = (await window.northstar.getState()).findResult?.matches ?? 0;
           await window.northstar.stopFind();
@@ -868,8 +961,14 @@ async function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  Menu.setApplicationMenu(null);
+  if (process.platform === 'darwin') {
+    if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'assets/dock.png'));
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]));
+  } else Menu.setApplicationMenu(null);
   database = new BrowserDatabase();
+  for (const id of database.pendingSpaceCleanup()) {
+    void clearDeletedSpaceData(id).catch((error) => console.error('Space data cleanup failed', error));
+  }
   miniPlayerEnabled = parseMiniPlayerEnabled(database.getPreference(MINI_PLAYER_ENABLED_PREFERENCE));
   installIPC();
   await createWindow();
