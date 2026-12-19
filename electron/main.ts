@@ -543,6 +543,12 @@ async function confirmDeleteSpace(id: string) {
   await clearDeletedSpaceData(id);
 }
 
+function selectSpace(id: string) {
+  if (id === activeSpaceId || !database.listSpaces().some((space) => space.id === id)) return;
+  const tab = database.listTabs().filter((candidate) => candidate.spaceId === id).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0];
+  showTab(tab?.id ?? database.createTab(id, NEW_TAB_URL).id);
+}
+
 function installIPC() {
   ipcMain.on('browser:picture-in-picture-state', (event, active: unknown) => {
     if (typeof active !== 'boolean') return;
@@ -594,7 +600,12 @@ function installIPC() {
   ipcMain.handle('browser:close-split', () => closeSplit());
   ipcMain.on('browser:space-actions', (event, id: string) => {
     if (window.isDestroyed() || event.sender !== window.webContents) return;
-    Menu.buildFromTemplate([{ label: 'Delete Space…', click: () => {
+    const space = database.listSpaces().find((candidate) => candidate.id === id);
+    if (!space) return;
+    Menu.buildFromTemplate([{ label: 'Edit Space Theme…', click: () => {
+      selectSpace(id);
+      window.webContents.send('browser:edit-space-theme', space);
+    } }, { type: 'separator' }, { label: 'Delete Space…', click: () => {
       void confirmDeleteSpace(id).catch((error) => {
         dialog.showErrorBox('Space deletion', database.pendingSpaceCleanup().includes(id)
           ? 'The space was deleted. Havril will retry clearing its site data at next launch.'
@@ -619,10 +630,11 @@ function installIPC() {
     publishState();
     return { canceled: false, ...imported };
   });
-  ipcMain.handle('browser:select-space', (_event, id: string) => {
-    if (id === activeSpaceId || !database.listSpaces().some((space) => space.id === id)) return;
-    const tab = database.listTabs().filter((candidate) => candidate.spaceId === id).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0];
-    showTab(tab?.id ?? database.createTab(id, NEW_TAB_URL).id);
+  ipcMain.handle('browser:select-space', (_event, id: string) => selectSpace(id));
+  ipcMain.handle('browser:save-space-theme', (event, id: string, theme) => {
+    if (event.sender !== window.webContents) throw new Error('Invalid theme editor');
+    database.saveSpaceTheme(id, theme);
+    publishState();
   });
   ipcMain.handle('browser:navigate', (_event, input: string) => {
     const target = normalizeInput(input);

@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import type { BrowserTab, DownloadEntry, Folder, HistoryEntry, Space } from './types';
 import type { ImportedArcSpace } from './arc-importer';
 
+import { isSpaceTheme, type SpaceTheme } from './space-theme';
+
 export class BrowserDatabase {
   private db: DatabaseSync;
 
@@ -74,6 +76,9 @@ export class BrowserDatabase {
       );
     `);
 
+    const spaceColumns = this.db.prepare('PRAGMA table_info(spaces)').all() as Array<{ name: string }>;
+    if (!spaceColumns.some((column) => column.name === 'theme')) this.db.exec('ALTER TABLE spaces ADD COLUMN theme TEXT');
+
     const tabColumns = this.db.prepare('PRAGMA table_info(tabs)').all() as Array<{ name: string }>;
     if (!tabColumns.some((column) => column.name === 'favorite')) this.db.exec('ALTER TABLE tabs ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0');
     if (!tabColumns.some((column) => column.name === 'folder_id')) this.db.exec('ALTER TABLE tabs ADD COLUMN folder_id TEXT');
@@ -93,7 +98,17 @@ export class BrowserDatabase {
   }
 
   listSpaces(): Space[] {
-    return this.db.prepare('SELECT id, name, color, position FROM spaces ORDER BY position').all() as unknown as Space[];
+    const rows = this.db.prepare('SELECT id, name, color, position, theme FROM spaces ORDER BY position').all();
+    return rows.map(({ id, name, color, position, theme }) => ({
+      id: String(id), name: String(name), color: String(color), position: Number(position),
+      theme: typeof theme === 'string' ? JSON.parse(theme) : undefined
+    }));
+  }
+
+  saveSpaceTheme(id: string, theme: SpaceTheme) {
+    if (!isSpaceTheme(theme)) throw new Error('Invalid space theme');
+    const result = this.db.prepare('UPDATE spaces SET color = ?, theme = ? WHERE id = ?').run(theme.color, JSON.stringify(theme), id);
+    if (!result.changes) throw new Error('Space no longer exists');
   }
 
   listTabs(): BrowserTab[] {

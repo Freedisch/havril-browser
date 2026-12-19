@@ -1,5 +1,7 @@
 import { DragEvent, FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, Clock3, Columns2, Command, Download, Folder as FolderIcon, FolderPlus, Globe2, LoaderCircle, Minus, MoreHorizontal, PanelLeft, Pencil, PictureInPicture2, Pin, Plus, RotateCw, Search, ShieldCheck, Star, Trash2, X } from 'lucide-react';
+import { defaultTheme, type SpaceTheme } from '../electron/space-theme';
+import { SpaceThemeEditor } from './SpaceThemeEditor';
 import type { BrowserState, BrowserTab, Folder } from './types';
 
 const initialState: BrowserState = { spaces: [], tabs: [], archivedTabs: [], folders: [], history: [], downloads: [], activeSpaceId: '', canGoBack: false, canGoForward: false, loading: false, zoomFactor: 1, miniPlayerEnabled: true };
@@ -231,6 +233,7 @@ function SectionToggle({ label, controls, open, onToggle }: { label: string; con
 export function App() {
   const [state, setState] = useState(initialState);
   const [nameRequest, setNameRequest] = useState<NameRequest | null>(null);
+  const [themeEdit, setThemeEdit] = useState<{ id: string; draft: SpaceTheme } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [command, setCommand] = useState('');
   const [notice, setNotice] = useState('');
@@ -244,6 +247,14 @@ export function App() {
   const findRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const currentSpace = state.spaces.find((space) => space.id === state.activeSpaceId);
+  const editingSpace = themeEdit && state.spaces.find(space => space.id === themeEdit.id);
+  const theme = editingSpace && themeEdit.id === currentSpace?.id ? themeEdit.draft : currentSpace?.theme;
+  const themeStyle = {
+    '--space-color': theme?.color ?? currentSpace?.color ?? '#9b8afb',
+    '--blend-color': theme?.blend ?? theme?.color,
+    '--theme-angle': theme && `${theme.angle}deg`,
+    '--tint': theme && `${theme.intensity}%`
+  } as React.CSSProperties;
   const activeTab = state.tabs.find((tab) => tab.id === (state.focusedTabId ?? state.activeTabId));
   const spaceTabs = useMemo(() => state.tabs.filter((tab) => tab.spaceId === state.activeSpaceId), [state]);
   const spaceFolders = useMemo(() => state.folders.filter((folder) => folder.spaceId === state.activeSpaceId), [state]);
@@ -254,21 +265,28 @@ export function App() {
     window.northstar.getState().then(setState);
     return window.northstar.onState(setState);
   }, []);
+  useEffect(() => window.northstar.onEditSpaceTheme(space => {
+    setCommandOpen(false);
+    setNameRequest(null);
+    setThemeEdit({ id: space.id, draft: space.theme ?? defaultTheme(space.color) });
+  }), []);
   useEffect(() => window.northstar.onFocusCommandBar((address) => {
+    setThemeEdit(null);
     setNameRequest(null);
     setCommand(address); setCommandOpen(true);
     requestAnimationFrame(() => commandRef.current?.select());
   }), []);
   useEffect(() => window.northstar.onFocusFind(() => {
+    setThemeEdit(null);
     setNameRequest(null);
     setCommandOpen(false);
     setFindOpen(true);
     requestAnimationFrame(() => findRef.current?.select());
   }), []);
   useEffect(() => {
-    window.northstar.setOverlayOpen(commandOpen || Boolean(nameRequest));
+    window.northstar.setOverlayOpen(commandOpen || Boolean(nameRequest) || Boolean(editingSpace));
     if (commandOpen) requestAnimationFrame(() => commandRef.current?.select());
-  }, [commandOpen, nameRequest]);
+  }, [commandOpen, nameRequest, !!editingSpace]);
   useLayoutEffect(() => {
     const element = contentRef.current;
     if (!element) return;
@@ -332,7 +350,7 @@ export function App() {
     window.setTimeout(() => setNotice(''), 3000);
   };
 
-  return <main className="app-shell" style={{ '--space-color': currentSpace?.color ?? '#9b8afb' } as React.CSSProperties}>
+  return <main className="app-shell" data-appearance={theme?.appearance} style={themeStyle}>
     <aside className="sidebar">
       <div className="drag-strip" />
       <div className="sidebar-header">
@@ -468,6 +486,10 @@ export function App() {
         <span className="command-hint"><Command size={13} /> Enter</span>
       </form>
     </div>}
+    {editingSpace && themeEdit && <SpaceThemeEditor key={editingSpace.id} name={editingSpace.name} draft={themeEdit.draft}
+      onChange={draft => setThemeEdit({ id: editingSpace.id, draft })}
+      onSave={() => window.northstar.saveSpaceTheme(editingSpace.id, themeEdit.draft)}
+      onClose={() => setThemeEdit(null)} />}
     {nameRequest && <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />}
     {notice && <div className="toast">{notice}</div>}
   </main>;
