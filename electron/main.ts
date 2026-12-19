@@ -883,8 +883,8 @@ async function createWindow() {
         if (!commandInputCheck.open || !commandInputCheck.focused || !commandInputCheck.typed || !pageHidden || !navigationSubmitted || (process.env.NORTHSTAR_NAVIGATION_CHECK_URL && !navigationLoaded) || !commandClosed || overlayOpen) throw new Error('Command bar runtime check failed');
         const organizationCheck = await window.webContents.executeJavaScript(`(async () => {
           const initial = await window.northstar.getState();
-          const folder = initial.folders[0];
-          const rootTab = initial.tabs.find((tab) => !tab.folderId && !tab.favorite && !tab.pinned);
+          const folder = initial.folders.find((item) => item.spaceId === initial.activeSpaceId);
+          const rootTab = initial.tabs.find((tab) => tab.spaceId === initial.activeSpaceId && !tab.folderId && !tab.favorite);
           if (!folder || !rootTab) return { moved: false, favorited: false, restored: false };
           await window.northstar.moveTab(rootTab.id, folder.id);
           const moved = (await window.northstar.getState()).tabs.find((tab) => tab.id === rootTab.id)?.folderId === folder.id;
@@ -892,6 +892,7 @@ async function createWindow() {
           const favorited = (await window.northstar.getState()).tabs.find((tab) => tab.id === rootTab.id)?.favorite === true;
           await window.northstar.toggleFavorite(rootTab.id);
           await window.northstar.moveTab(rootTab.id, null);
+          if (rootTab.pinned !== folder.pinned) await window.northstar.togglePin(rootTab.id);
           const restoredTab = (await window.northstar.getState()).tabs.find((tab) => tab.id === rootTab.id);
           return { moved, favorited, restored: !restoredTab?.folderId && !restoredTab?.favorite };
         })()`);

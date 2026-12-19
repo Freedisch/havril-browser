@@ -221,6 +221,13 @@ function NameDialog({ request, onClose }: { request: NameRequest; onClose(): voi
   </dialog>;
 }
 
+function SectionToggle({ label, controls, open, onToggle }: { label: string; controls: string; open: boolean; onToggle(): void }) {
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return <button className="section-label" aria-expanded={open} aria-controls={controls} onClick={onToggle}>
+    <Chevron size={14} aria-hidden="true" />{label}
+  </button>;
+}
+
 export function App() {
   const [state, setState] = useState(initialState);
   const [nameRequest, setNameRequest] = useState<NameRequest | null>(null);
@@ -228,6 +235,7 @@ export function App() {
   const [command, setCommand] = useState('');
   const [notice, setNotice] = useState('');
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
+  const [pinnedOpen, setPinnedOpen] = useState(true);
   const [sidebarMode, setSidebarMode] = useState<'tabs' | 'history' | 'downloads' | 'archive'>('tabs');
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState('');
@@ -343,10 +351,20 @@ export function App() {
         </section>
 
         <section className="tab-section pinned-tree" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-          event.preventDefault(); const id = draggedTab(event); if (id) organizeTab(id, null, undefined, false, true);
+          event.preventDefault();
+          const id = draggedTab(event);
+          if (id) void organizeTab(id, null, undefined, false, true).then(() => setPinnedOpen(true));
         }}>
-          <div className="section-heading"><p className="section-label">Pinned</p><button title="New folder" onClick={() => setNameRequest({ title: 'New folder', submit: (name) => window.northstar.createFolder(name) })}><FolderPlus size={14} /></button></div>
-          <SidebarTree pinned folders={spaceFolders} tabs={spaceTabs} focusedTabId={state.focusedTabId ?? state.activeTabId} splitTabId={state.splitTabId} openFolders={openFolders} onToggle={(id) => setOpenFolders((current) => ({ ...current, [id]: !(current[id] ?? true) }))} onOrganize={organizeTab} onRename={renameFolder} onDelete={deleteFolder} onCreateChild={createChildFolder} />
+          <div className="section-heading">
+            <SectionToggle label="Pinned" controls="pinned-items" open={pinnedOpen} onToggle={() => setPinnedOpen(open => !open)} />
+            <button title="New folder" onClick={() => setNameRequest({ title: 'New folder', submit: async (name) => {
+              await window.northstar.createFolder(name);
+              setPinnedOpen(true);
+            } })}><FolderPlus size={14} /></button>
+          </div>
+          <div id="pinned-items" hidden={!pinnedOpen}>
+            <SidebarTree pinned folders={spaceFolders} tabs={spaceTabs} focusedTabId={state.focusedTabId ?? state.activeTabId} splitTabId={state.splitTabId} openFolders={openFolders} onToggle={(id) => setOpenFolders((current) => ({ ...current, [id]: !(current[id] ?? true) }))} onOrganize={organizeTab} onRename={renameFolder} onDelete={deleteFolder} onCreateChild={createChildFolder} />
+          </div>
         </section>
 
         <section className="tab-section regular-tabs" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
