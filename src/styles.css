@@ -67,7 +67,7 @@ kbd { padding: 2px 5px; border-radius: 5px; background: rgba(0,0,0,.16); font-si
 .tab-actions [role=button]:hover { color: white; }
 .favorites-section { margin-top: 20px; min-height: 10px; }
 .favorites-section.empty { min-height: 0; margin-top: 0; }
-.favorites-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.favorites-grid:not([hidden]) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .favorite-tile { position: relative; min-width: 0; height: 65px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 7px; border-radius: 14px; background: var(--glass-reflection); box-shadow: var(--glass-rim); color: #e9f6fc; outline: 0; }
 .favorite-tile:hover { background: rgba(255,255,255,.09); color: white; }
 .favorite-tile.active { background: var(--glass-reflection), color-mix(in srgb, var(--space-color) 26%, transparent); box-shadow: var(--glass-rim); color: white; }

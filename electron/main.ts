@@ -745,8 +745,6 @@ async function createWindow() {
   const rememberedSpace = database.getPreference('activeSpaceId');
   activeSpaceId = database.listSpaces().some((space) => space.id === rememberedSpace) ? rememberedSpace! : database.listSpaces()[0].id;
   if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1' && database.listTabs().length === 0) {
-    const favorite = database.createTab(activeSpaceId, NEW_TAB_URL);
-    database.updateTab(favorite.id, { title: 'Design', favorite: true });
     const documentation = database.createTab(activeSpaceId, NEW_TAB_URL);
     database.updateTab(documentation.id, { title: 'Documentation', pinned: true });
     const folder = database.createFolder(activeSpaceId, 'Research');
@@ -757,6 +755,10 @@ async function createWindow() {
     database.updateTab(inbox.id, { title: 'Inbox' });
   }
   if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1') {
+    if (!database.listTabs().some((tab) => tab.spaceId === activeSpaceId && tab.favorite)) {
+      const favorite = database.createTab(activeSpaceId, NEW_TAB_URL);
+      database.updateTab(favorite.id, { title: 'Design', favorite: true });
+    }
     const fixtureTab = database.listTabs().find((candidate) => candidate.spaceId === activeSpaceId)!;
     database.recordHistory(fixtureTab.id, 'https://havril.local/welcome', 'Havril welcome');
     database.upsertDownload({
@@ -809,6 +811,22 @@ async function createWindow() {
         })()`);
         console.log('Sidebar scroll diagnostics', sidebarScrollCheck);
         if (Object.values(sidebarScrollCheck).some((value) => !value)) throw new Error('Sidebar scroll runtime check failed');
+        const disclosuresWork = await window.webContents.executeJavaScript(`(async () => {
+          for (const [id, otherId] of [['favorite-items', 'pinned-items'], ['pinned-items', 'favorite-items']]) {
+            const toggle = document.querySelector('button[aria-controls="' + id + '"]');
+            const items = document.getElementById(id);
+            const otherItems = document.getElementById(otherId);
+            if (!toggle || !items?.checkVisibility() || !otherItems?.checkVisibility()) return false;
+            toggle.click();
+            await Promise.resolve();
+            if (toggle.getAttribute('aria-expanded') !== 'false' || items.checkVisibility() || !otherItems.checkVisibility()) return false;
+            toggle.click();
+            await Promise.resolve();
+            if (toggle.getAttribute('aria-expanded') !== 'true' || !items.checkVisibility()) return false;
+          }
+          return true;
+        })()`);
+        if (!disclosuresWork) throw new Error('Favorites and Pinned did not collapse and expand independently');
         const commandTestInput = process.env.NORTHSTAR_NAVIGATION_CHECK_URL ?? 'example.com';
         const expectedNavigation = normalizeInput(commandTestInput);
         const commandInputCheck = await window.webContents.executeJavaScript(`(async () => {

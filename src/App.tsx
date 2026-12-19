@@ -94,7 +94,7 @@ function FavoriteTile({ tab, active, split, onOrganize }: { tab: BrowserTab; act
     draggable
     onDragStart={(event) => beginTabDrag(event, tab.id)}
     onDragOver={(event) => event.preventDefault()}
-    onDrop={(event) => { event.preventDefault(); const id = draggedTab(event); if (id) onOrganize(id, null, tab.id, true); }}
+    onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const id = draggedTab(event); if (id && id !== tab.id) onOrganize(id, null, tab.id, true); }}
     onClick={() => window.northstar.selectTab(tab.id)}
     onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') void window.northstar.selectTab(tab.id); }}
     onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenuOpen(true); }}
@@ -236,6 +236,7 @@ export function App() {
   const [notice, setNotice] = useState('');
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
   const [pinnedOpen, setPinnedOpen] = useState(true);
+  const [favoritesOpen, setFavoritesOpen] = useState(true);
   const [sidebarMode, setSidebarMode] = useState<'tabs' | 'history' | 'downloads' | 'archive'>('tabs');
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState('');
@@ -345,9 +346,18 @@ export function App() {
       <div className="sidebar-scroll">
         {sidebarMode === 'tabs' ? <>
         <section className={`favorites-section ${favorites.length ? '' : 'empty'}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-          event.preventDefault(); const id = draggedTab(event); if (id) organizeTab(id, null, undefined, true);
+          event.preventDefault();
+          const id = draggedTab(event);
+          if (id) void organizeTab(id, null, undefined, true).then(() => setFavoritesOpen(true));
         }}>
-          {favorites.length > 0 && <><p className="section-label">Favorites</p><div className="favorites-grid">{favorites.map((tab) => <FavoriteTile key={tab.id} tab={tab} active={tab.id === (state.focusedTabId ?? state.activeTabId)} split={tab.id === state.splitTabId} onOrganize={organizeTab} />)}</div></>}
+          {favorites.length > 0 && <>
+            <div className="section-heading">
+              <SectionToggle label="Favorites" controls="favorite-items" open={favoritesOpen} onToggle={() => setFavoritesOpen(open => !open)} />
+            </div>
+            <div id="favorite-items" className="favorites-grid" hidden={!favoritesOpen}>
+              {favorites.map((tab) => <FavoriteTile key={tab.id} tab={tab} active={tab.id === (state.focusedTabId ?? state.activeTabId)} split={tab.id === state.splitTabId} onOrganize={organizeTab} />)}
+            </div>
+          </>}
         </section>
 
         <section className="tab-section pinned-tree" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
