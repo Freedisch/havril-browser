@@ -14,14 +14,14 @@ import {
   rankVideoCandidates,
   type VideoCandidateMetrics
 } from './mini-player';
+import { NEW_TAB_URL } from './new-tab';
 import { resolveNavigationInput } from './navigation';
 import type { BrowserState, BrowserTab, DownloadEntry, FindResult, PermissionRequest } from './types';
 
-function newTabURL(name: string) {
+function legacyNewTabURL(name: string) {
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><title>New Tab</title><meta name="color-scheme" content="dark"><style>body{margin:0;background:#16151b;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100vh}main{text-align:center}h1{font-size:38px;margin:0 0 10px}p{color:#999}</style></head><body><main><h1>${name}</h1><p>Press ⌘L to go somewhere.</p></main></body></html>`);
 }
-const NEW_TAB_URL = newTabURL('Havril');
-const LEGACY_NEW_TAB_URL = newTabURL('Northstar');
+const legacyNewTabs = new Set([legacyNewTabURL('Havril'), legacyNewTabURL('Northstar')]);
 
 let window: BrowserWindow;
 let database: BrowserDatabase;
@@ -77,15 +77,15 @@ function layoutViews() {
   if (!activeView) return;
   if (!splitView) {
     activeView.setBounds(contentBounds);
-    activeView.setBorderRadius(10);
+    activeView.setBorderRadius(16);
     return;
   }
   const gap = 5;
   const leftWidth = Math.floor((contentBounds.width - gap) / 2);
   activeView.setBounds({ ...contentBounds, width: leftWidth });
   splitView.setBounds({ x: contentBounds.x + leftWidth + gap, y: contentBounds.y, width: contentBounds.width - leftWidth - gap, height: contentBounds.height });
-  activeView.setBorderRadius(10);
-  splitView.setBorderRadius(10);
+  activeView.setBorderRadius(16);
+  splitView.setBorderRadius(16);
 }
 
 function setPageViewsVisible(visible: boolean) {
@@ -343,7 +343,9 @@ function spacePartition(id: string) { return `persist:northstar-space-${id}`; }
 function createView(tab: BrowserTab) {
   const partition = spacePartition(tab.spaceId);
   const view = new WebContentsView({ webPreferences: { partition, preload: join(__dirname, 'page-preload.js'), sandbox: true, contextIsolation: true } });
-  view.setBackgroundColor('#16151b');
+  const url = tab.url && !legacyNewTabs.has(tab.url) ? tab.url : NEW_TAB_URL;
+  const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#16151b');
+  setPageBackground(url);
   view.webContents.setWindowOpenHandler(({ url }) => {
     void createTab(url);
     return { action: 'deny' };
@@ -351,7 +353,11 @@ function createView(tab: BrowserTab) {
   view.webContents.on('before-input-event', (event, input) => handleShortcut(event, input, tab.id));
   view.webContents.on('focus', () => { focusedTabId = tab.id; findResult = undefined; publishState(); });
   view.webContents.on('page-title-updated', (event) => { event.preventDefault(); updateTabFromView(tab, view); });
-  view.webContents.on('did-navigate', () => { clearMiniPlayerStateForTab(tab.id); recordVisit(tab, view); });
+  view.webContents.on('did-navigate', (_event, target) => {
+    setPageBackground(target);
+    clearMiniPlayerStateForTab(tab.id);
+    recordVisit(tab, view);
+  });
   view.webContents.on('did-navigate-in-page', () => recordVisit(tab, view));
   view.webContents.on('did-start-loading', publishState);
   view.webContents.on('did-stop-loading', publishState);
@@ -366,7 +372,7 @@ function createView(tab: BrowserTab) {
   view.webContents.on('destroyed', () => clearMiniPlayerStateForTab(tab.id));
   configurePartition(partition);
   views.set(tab.id, view);
-  void view.webContents.loadURL(tab.url && tab.url !== LEGACY_NEW_TAB_URL ? tab.url : NEW_TAB_URL).catch(() => undefined);
+  void view.webContents.loadURL(url).catch(() => undefined);
   return view;
 }
 
@@ -690,7 +696,10 @@ function installIPC() {
 async function createWindow() {
   window = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 620, show: false,
-    titleBarStyle: 'hiddenInset', backgroundColor: '#25222b', trafficLightPosition: { x: 18, y: 18 },
+    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#233747',
+    vibrancy: process.platform === 'darwin' ? 'under-window' : undefined,
+    visualEffectState: 'active',
+    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
     webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   });
   window.webContents.on('did-fail-load', (_event, code, description) => console.error('Renderer load failed', code, description));
