@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import type { BrowserTab, DownloadEntry, Folder, HistoryEntry, Space } from './types';
 import type { ImportedArcSpace } from './arc-importer';
 
+import { isSpaceTheme, type SpaceTheme } from './space-theme';
+
 export class BrowserDatabase {
   private db: DatabaseSync;
 
@@ -48,6 +50,7 @@ export class BrowserDatabase {
         position INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS pending_space_cleanup (space_id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS preferences (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -73,6 +76,9 @@ export class BrowserDatabase {
       );
     `);
 
+    const spaceColumns = this.db.prepare('PRAGMA table_info(spaces)').all() as Array<{ name: string }>;
+    if (!spaceColumns.some((column) => column.name === 'theme')) this.db.exec('ALTER TABLE spaces ADD COLUMN theme TEXT');
+
     const tabColumns = this.db.prepare('PRAGMA table_info(tabs)').all() as Array<{ name: string }>;
     if (!tabColumns.some((column) => column.name === 'favorite')) this.db.exec('ALTER TABLE tabs ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0');
     if (!tabColumns.some((column) => column.name === 'folder_id')) this.db.exec('ALTER TABLE tabs ADD COLUMN folder_id TEXT');
@@ -92,7 +98,17 @@ export class BrowserDatabase {
   }
 
   listSpaces(): Space[] {
-    return this.db.prepare('SELECT id, name, color, position FROM spaces ORDER BY position').all() as unknown as Space[];
+    const rows = this.db.prepare('SELECT id, name, color, position, theme FROM spaces ORDER BY position').all();
+    return rows.map(({ id, name, color, position, theme }) => ({
+      id: String(id), name: String(name), color: String(color), position: Number(position),
+      theme: typeof theme === 'string' ? JSON.parse(theme) : undefined
+    }));
+  }
+
+  saveSpaceTheme(id: string, theme: SpaceTheme) {
+    if (!isSpaceTheme(theme)) throw new Error('Invalid space theme');
+    const result = this.db.prepare('UPDATE spaces SET color = ?, theme = ? WHERE id = ?').run(theme.color, JSON.stringify(theme), id);
+    if (!result.changes) throw new Error('Space no longer exists');
   }
 
   listTabs(): BrowserTab[] {
@@ -133,9 +149,43 @@ export class BrowserDatabase {
 
   createSpace(name: string, color: string): Space {
     const id = randomUUID();
-    const position = this.listSpaces().length;
+    const { position } = this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS position FROM spaces').get() as { position: number };
     this.db.prepare('INSERT INTO spaces (id, name, color, position) VALUES (?, ?, ?, ?)').run(id, name, color, position);
     return { id, name, color, position };
+  }
+
+  deleteSpace(id: string, newTabURL: string) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const spaces = this.listSpaces();
+      const index = spaces.findIndex((space) => space.id === id);
+      if (index < 0) throw new Error('Space no longer exists');
+      this.db.prepare('DELETE FROM spaces WHERE id = ?').run(id);
+      this.db.prepare('INSERT INTO pending_space_cleanup (space_id) VALUES (?)').run(id);
+      let nextTabId: string | undefined;
+      if (this.getPreference('activeSpaceId') === id || spaces.length === 1) {
+        const next = spaces[index + 1] ?? spaces[index - 1] ?? this.createSpace('Personal', '#9b8afb');
+        const recent = this.db.prepare('SELECT id FROM tabs WHERE space_id = ? AND archived = 0 ORDER BY last_active_at DESC LIMIT 1')
+          .get(next.id) as { id: string } | undefined;
+        nextTabId = recent?.id ?? this.createTab(next.id, newTabURL).id;
+        this.setPreference('activeSpaceId', next.id);
+        this.setPreference('activeTabId', nextTabId);
+        this.setPreference('splitTabId', '');
+      }
+      this.db.exec('COMMIT');
+      return nextTabId;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  pendingSpaceCleanup() {
+    return this.db.prepare('SELECT space_id FROM pending_space_cleanup').all().map((row) => String(row.space_id));
+  }
+
+  finishSpaceCleanup(id: string) {
+    this.db.prepare('DELETE FROM pending_space_cleanup WHERE space_id = ?').run(id);
   }
 
   createTab(spaceId: string, url: string): BrowserTab {

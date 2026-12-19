@@ -1,4 +1,7 @@
+import type { SpaceTheme } from './space-theme';
+
 export interface Space {
+  theme?: SpaceTheme;
   id: string;
   name: string;
   color: string;

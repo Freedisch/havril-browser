@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { BrowserState } from './types';
+import type { SpaceTheme } from './space-theme';
+import type { BrowserState, Space } from './types';
 
 const api = {
   getState: (): Promise<BrowserState> => ipcRenderer.invoke('browser:get-state'),
@@ -16,6 +17,13 @@ const api = {
   restoreTab: (id: string) => ipcRenderer.invoke('browser:restore-tab', id),
   openSplit: (id: string) => ipcRenderer.invoke('browser:open-split', id),
   closeSplit: () => ipcRenderer.invoke('browser:close-split'),
+  showSpaceActions: (id: string) => ipcRenderer.send('browser:space-actions', id),
+  saveSpaceTheme: (id: string, theme: SpaceTheme) => ipcRenderer.invoke('browser:save-space-theme', id, theme),
+  onEditSpaceTheme: (callback: (space: Space) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, space: Space) => callback(space);
+    ipcRenderer.on('browser:edit-space-theme', handler);
+    return () => ipcRenderer.removeListener('browser:edit-space-theme', handler);
+  },
   createSpace: (name: string) => ipcRenderer.invoke('browser:create-space', name),
   importArc: () => ipcRenderer.invoke('browser:import-arc'),
   selectSpace: (id: string) => ipcRenderer.invoke('browser:select-space', id),
@@ -36,8 +44,8 @@ const api = {
     ipcRenderer.on('browser:state', handler);
     return () => ipcRenderer.removeListener('browser:state', handler);
   },
-  onFocusCommandBar: (callback: () => void) => {
-    const handler = () => callback();
+  onFocusCommandBar: (callback: (address: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, address: string) => callback(address);
     ipcRenderer.on('browser:focus-command-bar', handler);
     return () => ipcRenderer.removeListener('browser:focus-command-bar', handler);
   },

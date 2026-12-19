@@ -1,4 +1,6 @@
-export interface Space { id: string; name: string; color: string; position: number }
+import type { Space } from '../electron/types';
+import type { SpaceTheme } from '../electron/space-theme';
+export type { Space };
 export interface BrowserTab { id: string; spaceId: string; title: string; url: string; favicon?: string; pinned: boolean; favorite: boolean; folderId?: string; position: number; createdAt: number; lastActiveAt: number; archived: boolean }
 export interface Folder { id: string; spaceId: string; name: string; parentId?: string; pinned: boolean; position: number; createdAt: number }
 export interface HistoryEntry { id: number; tabId?: string; url: string; title: string; visitedAt: number }
@@ -24,12 +26,15 @@ export interface NorthstarAPI {
   toggleMiniPlayer(): Promise<boolean>;
   respondPermission(id: string, allow: boolean): Promise<void>;
   revealDownload(path: string): Promise<void>;
+  showSpaceActions(id: string): void;
+  saveSpaceTheme(id: string, theme: SpaceTheme): Promise<void>;
+  onEditSpaceTheme(callback: (space: Space) => void): () => void;
   createSpace(name: string): Promise<void>; selectSpace(id: string): Promise<void>; navigate(input: string): Promise<void>;
   importArc(): Promise<{ canceled: boolean; spaces: number; folders: number; tabs: number }>;
   goBack(): Promise<void>; goForward(): Promise<void>; reload(): Promise<void>;
   setContentBounds(bounds: { x: number; y: number; width: number; height: number }): void;
   setOverlayOpen(open: boolean): void;
-  onState(callback: (state: BrowserState) => void): () => void; onFocusCommandBar(callback: () => void): () => void;
+  onState(callback: (state: BrowserState) => void): () => void; onFocusCommandBar(callback: (address: string) => void): () => void;
   onFocusFind(callback: () => void): () => void;
 }
 

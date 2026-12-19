@@ -1,5 +1,7 @@
 import { DragEvent, FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, Clock3, Columns2, Command, Download, Folder as FolderIcon, FolderPlus, Globe2, LoaderCircle, Minus, MoreHorizontal, PanelLeft, Pencil, PictureInPicture2, Pin, Plus, RotateCw, Search, ShieldCheck, Star, Trash2, X } from 'lucide-react';
+import { defaultTheme, type SpaceTheme } from '../electron/space-theme';
+import { SpaceThemeEditor } from './SpaceThemeEditor';
 import type { BrowserState, BrowserTab, Folder } from './types';
 
 const initialState: BrowserState = { spaces: [], tabs: [], archivedTabs: [], folders: [], history: [], downloads: [], activeSpaceId: '', canGoBack: false, canGoForward: false, loading: false, zoomFactor: 1, miniPlayerEnabled: true };
@@ -94,7 +96,7 @@ function FavoriteTile({ tab, active, split, onOrganize }: { tab: BrowserTab; act
     draggable
     onDragStart={(event) => beginTabDrag(event, tab.id)}
     onDragOver={(event) => event.preventDefault()}
-    onDrop={(event) => { event.preventDefault(); const id = draggedTab(event); if (id) onOrganize(id, null, tab.id, true); }}
+    onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const id = draggedTab(event); if (id && id !== tab.id) onOrganize(id, null, tab.id, true); }}
     onClick={() => window.northstar.selectTab(tab.id)}
     onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') void window.northstar.selectTab(tab.id); }}
     onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenuOpen(true); }}
@@ -176,12 +178,68 @@ function SidebarTree({ pinned, folders, tabs, focusedTabId, splitTabId, openFold
     : <FolderGroup key={entry.folder.id} folder={entry.folder} folders={folders} tabs={tabs} focusedTabId={focusedTabId} splitTabId={splitTabId} openFolders={openFolders} onToggle={onToggle} onOrganize={onOrganize} onRename={onRename} onDelete={onDelete} onCreateChild={onCreateChild} />)}</>;
 }
 
+interface NameRequest {
+  title: string;
+  initialName?: string;
+  submit(name: string): Promise<void>;
+}
+
+function NameDialog({ request, onClose }: { request: NameRequest; onClose(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState(request.initialName ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+    input.current?.select();
+  }, []);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving || !name.trim()) return;
+    setSaving(true);
+    try {
+      await request.submit(name.trim());
+      onClose();
+    } catch {
+      setError('Couldn’t save the name. Try again.');
+      setSaving(false);
+    }
+  };
+
+  return <dialog ref={dialog} className="name-dialog" aria-labelledby="name-title"
+    onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
+    <form onSubmit={submit}>
+      <label id="name-title" htmlFor="item-name">{request.title}</label>
+      <input id="item-name" ref={input} value={name} onChange={(event) => setName(event.target.value)} />
+      {error && <span role="alert">{error}</span>}
+      <div>
+        <button type="button" disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="submit" disabled={saving || !name.trim()}>{request.initialName ? 'Save' : 'Create'}</button>
+      </div>
+    </form>
+  </dialog>;
+}
+
+function SectionToggle({ label, controls, open, onToggle }: { label: string; controls: string; open: boolean; onToggle(): void }) {
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return <button className="section-label" aria-expanded={open} aria-controls={controls} onClick={onToggle}>
+    <Chevron size={14} aria-hidden="true" />{label}
+  </button>;
+}
+
 export function App() {
   const [state, setState] = useState(initialState);
+  const [nameRequest, setNameRequest] = useState<NameRequest | null>(null);
+  const [themeEdit, setThemeEdit] = useState<{ id: string; draft: SpaceTheme } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [command, setCommand] = useState('');
   const [notice, setNotice] = useState('');
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
+  const [pinnedOpen, setPinnedOpen] = useState(true);
+  const [favoritesOpen, setFavoritesOpen] = useState(true);
   const [sidebarMode, setSidebarMode] = useState<'tabs' | 'history' | 'downloads' | 'archive'>('tabs');
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState('');
@@ -189,6 +247,14 @@ export function App() {
   const findRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const currentSpace = state.spaces.find((space) => space.id === state.activeSpaceId);
+  const editingSpace = themeEdit && state.spaces.find(space => space.id === themeEdit.id);
+  const theme = editingSpace && themeEdit.id === currentSpace?.id ? themeEdit.draft : currentSpace?.theme;
+  const themeStyle = {
+    '--space-color': theme?.color ?? currentSpace?.color ?? '#9b8afb',
+    '--blend-color': theme?.blend ?? theme?.color,
+    '--theme-angle': theme && `${theme.angle}deg`,
+    '--tint': theme && `${theme.intensity}%`
+  } as React.CSSProperties;
   const activeTab = state.tabs.find((tab) => tab.id === (state.focusedTabId ?? state.activeTabId));
   const spaceTabs = useMemo(() => state.tabs.filter((tab) => tab.spaceId === state.activeSpaceId), [state]);
   const spaceFolders = useMemo(() => state.folders.filter((folder) => folder.spaceId === state.activeSpaceId), [state]);
@@ -199,18 +265,28 @@ export function App() {
     window.northstar.getState().then(setState);
     return window.northstar.onState(setState);
   }, []);
-  useEffect(() => window.northstar.onFocusCommandBar(() => {
-    setCommand(activeTab?.url.startsWith('data:') ? '' : activeTab?.url ?? ''); setCommandOpen(true);
+  useEffect(() => window.northstar.onEditSpaceTheme(space => {
+    setCommandOpen(false);
+    setNameRequest(null);
+    setThemeEdit({ id: space.id, draft: space.theme ?? defaultTheme(space.color) });
+  }), []);
+  useEffect(() => window.northstar.onFocusCommandBar((address) => {
+    setThemeEdit(null);
+    setNameRequest(null);
+    setCommand(address); setCommandOpen(true);
     requestAnimationFrame(() => commandRef.current?.select());
-  }), [activeTab?.url]);
+  }), []);
   useEffect(() => window.northstar.onFocusFind(() => {
+    setThemeEdit(null);
+    setNameRequest(null);
+    setCommandOpen(false);
     setFindOpen(true);
     requestAnimationFrame(() => findRef.current?.select());
   }), []);
   useEffect(() => {
-    window.northstar.setOverlayOpen(commandOpen);
+    window.northstar.setOverlayOpen(commandOpen || Boolean(nameRequest) || Boolean(editingSpace));
     if (commandOpen) requestAnimationFrame(() => commandRef.current?.select());
-  }, [commandOpen]);
+  }, [commandOpen, nameRequest, !!editingSpace]);
   useLayoutEffect(() => {
     const element = contentRef.current;
     if (!element) return;
@@ -242,8 +318,7 @@ export function App() {
   };
 
   const renameFolder = (folder: Folder) => {
-    const name = prompt('Folder name', folder.name);
-    if (name?.trim()) void window.northstar.renameFolder(folder.id, name.trim());
+    setNameRequest({ title: 'Rename folder', initialName: folder.name, submit: (name) => window.northstar.renameFolder(folder.id, name) });
   };
 
   const deleteFolder = (folder: Folder) => {
@@ -251,10 +326,10 @@ export function App() {
   };
 
   const createChildFolder = (folder: Folder) => {
-    const name = prompt(`New folder inside “${folder.name}”`);
-    if (!name?.trim()) return;
-    void window.northstar.createFolder(name.trim(), folder.id);
-    setOpenFolders((current) => ({ ...current, [folder.id]: true }));
+    setNameRequest({ title: `New folder inside “${folder.name}”`, submit: async (name) => {
+      await window.northstar.createFolder(name, folder.id);
+      setOpenFolders((current) => ({ ...current, [folder.id]: true }));
+    } });
   };
 
   const importArc = async () => {
@@ -275,11 +350,11 @@ export function App() {
     window.setTimeout(() => setNotice(''), 3000);
   };
 
-  return <main className="app-shell" style={{ '--space-color': currentSpace?.color ?? '#9b8afb' } as React.CSSProperties}>
+  return <main className="app-shell" data-appearance={theme?.appearance} style={themeStyle}>
     <aside className="sidebar">
       <div className="drag-strip" />
       <div className="sidebar-header">
-        <button className="space-name"><span className="space-dot" />{currentSpace?.name ?? 'Personal'}<MoreHorizontal size={15} /></button>
+        <button className="space-name" title="Space actions" aria-haspopup="menu" disabled={!currentSpace} onClick={() => currentSpace && window.northstar.showSpaceActions(currentSpace.id)}><span className="space-dot" />{currentSpace?.name ?? 'Personal'}<MoreHorizontal size={15} /></button>
         <button className="icon-button" title="New tab" onClick={() => window.northstar.createTab()}><Plus size={18} /></button>
       </div>
       <button className="search-button" onClick={() => { setCommand(''); setCommandOpen(true); requestAnimationFrame(() => commandRef.current?.focus()); }}>
@@ -289,16 +364,35 @@ export function App() {
       <div className="sidebar-scroll">
         {sidebarMode === 'tabs' ? <>
         <section className={`favorites-section ${favorites.length ? '' : 'empty'}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-          event.preventDefault(); const id = draggedTab(event); if (id) organizeTab(id, null, undefined, true);
+          event.preventDefault();
+          const id = draggedTab(event);
+          if (id) void organizeTab(id, null, undefined, true).then(() => setFavoritesOpen(true));
         }}>
-          {favorites.length > 0 && <><p className="section-label">Favorites</p><div className="favorites-grid">{favorites.map((tab) => <FavoriteTile key={tab.id} tab={tab} active={tab.id === (state.focusedTabId ?? state.activeTabId)} split={tab.id === state.splitTabId} onOrganize={organizeTab} />)}</div></>}
+          {favorites.length > 0 && <>
+            <div className="section-heading">
+              <SectionToggle label="Favorites" controls="favorite-items" open={favoritesOpen} onToggle={() => setFavoritesOpen(open => !open)} />
+            </div>
+            <div id="favorite-items" className="favorites-grid" hidden={!favoritesOpen}>
+              {favorites.map((tab) => <FavoriteTile key={tab.id} tab={tab} active={tab.id === (state.focusedTabId ?? state.activeTabId)} split={tab.id === state.splitTabId} onOrganize={organizeTab} />)}
+            </div>
+          </>}
         </section>
 
         <section className="tab-section pinned-tree" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-          event.preventDefault(); const id = draggedTab(event); if (id) organizeTab(id, null, undefined, false, true);
+          event.preventDefault();
+          const id = draggedTab(event);
+          if (id) void organizeTab(id, null, undefined, false, true).then(() => setPinnedOpen(true));
         }}>
-          <div className="section-heading"><p className="section-label">Pinned</p><button title="New folder" onClick={() => { const name = prompt('Folder name'); if (name?.trim()) window.northstar.createFolder(name.trim()); }}><FolderPlus size={14} /></button></div>
-          <SidebarTree pinned folders={spaceFolders} tabs={spaceTabs} focusedTabId={state.focusedTabId ?? state.activeTabId} splitTabId={state.splitTabId} openFolders={openFolders} onToggle={(id) => setOpenFolders((current) => ({ ...current, [id]: !(current[id] ?? true) }))} onOrganize={organizeTab} onRename={renameFolder} onDelete={deleteFolder} onCreateChild={createChildFolder} />
+          <div className="section-heading">
+            <SectionToggle label="Pinned" controls="pinned-items" open={pinnedOpen} onToggle={() => setPinnedOpen(open => !open)} />
+            <button title="New folder" onClick={() => setNameRequest({ title: 'New folder', submit: async (name) => {
+              await window.northstar.createFolder(name);
+              setPinnedOpen(true);
+            } })}><FolderPlus size={14} /></button>
+          </div>
+          <div id="pinned-items" hidden={!pinnedOpen}>
+            <SidebarTree pinned folders={spaceFolders} tabs={spaceTabs} focusedTabId={state.focusedTabId ?? state.activeTabId} splitTabId={state.splitTabId} openFolders={openFolders} onToggle={(id) => setOpenFolders((current) => ({ ...current, [id]: !(current[id] ?? true) }))} onOrganize={organizeTab} onRename={renameFolder} onDelete={deleteFolder} onCreateChild={createChildFolder} />
+          </div>
         </section>
 
         <section className="tab-section regular-tabs" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
@@ -347,8 +441,8 @@ export function App() {
 
       <div className="spaces">
         <button className="import-button" title="Import current Arc sidebar" onClick={importArc}><Download size={14} /><span>Import</span></button>
-        {state.spaces.map((space) => <button key={space.id} title={space.name} className={`space-pill ${space.id === state.activeSpaceId ? 'active' : ''}`} style={{ background: space.color }} onClick={() => window.northstar.selectSpace(space.id)} />)}
-        <button className="add-space" title="Create space" onClick={() => { const name = prompt('Space name'); if (name) window.northstar.createSpace(name); }}><Plus size={14} /></button>
+        {state.spaces.map((space) => <button key={space.id} title={space.name} className={`space-pill ${space.id === state.activeSpaceId ? 'active' : ''}`} style={{ background: space.color }} onClick={() => window.northstar.selectSpace(space.id)} onContextMenu={(event) => { event.preventDefault(); window.northstar.showSpaceActions(space.id); }} />)}
+        <button className="add-space" title="Create space" onClick={() => setNameRequest({ title: 'New space', submit: (name) => window.northstar.createSpace(name) })}><Plus size={14} /></button>
       </div>
     </aside>
     <section className={`browser-area ${findOpen ? 'finding' : ''}`}>
@@ -392,6 +486,11 @@ export function App() {
         <span className="command-hint"><Command size={13} /> Enter</span>
       </form>
     </div>}
+    {editingSpace && themeEdit && <SpaceThemeEditor key={editingSpace.id} name={editingSpace.name} draft={themeEdit.draft}
+      onChange={draft => setThemeEdit({ id: editingSpace.id, draft })}
+      onSave={() => window.northstar.saveSpaceTheme(editingSpace.id, themeEdit.draft)}
+      onClose={() => setThemeEdit(null)} />}
+    {nameRequest && <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />}
     {notice && <div className="toast">{notice}</div>}
   </main>;
 }
