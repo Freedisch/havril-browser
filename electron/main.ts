@@ -19,6 +19,7 @@ import { PAGE_RADIUS, SPLIT_GAP } from './layout';
 import { NEW_TAB_URL } from './new-tab';
 import { spaceColors } from './space-look';
 import { defaultTheme } from './space-theme';
+import { paletteTabs, type PaletteAction, type PaletteData } from './tab-palette';
 import { resolveNavigationInput } from './navigation';
 import type { BrowserState, BrowserTab, DownloadEntry, FindResult, PermissionRequest } from './types';
 
@@ -37,6 +38,8 @@ let activeView: WebContentsView | undefined;
 let splitView: WebContentsView | undefined;
 let contentBounds = { x: 292, y: 52, width: 900, height: 700 };
 let overlayOpen = false;
+let paletteView: WebContentsView;
+let paletteOpen = false;
 let captureNavigationRequest = '';
 const views = new Map<string, WebContentsView>();
 const configuredPartitions = new Set<string>();
@@ -314,15 +317,74 @@ function configurePartition(partition: string) {
   });
 }
 
+// Native page views sit above the shell DOM. Keep a transparent, trusted renderer
+// ready to receive typing and cover both panes without hiding or reloading them.
+function preparePalette() {
+  paletteView = new WebContentsView({ webPreferences: {
+    preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false
+  } });
+  paletteView.setBackgroundColor('#00000000');
+  const contents = paletteView.webContents;
+  contents.on('before-input-event', handleShortcut);
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', event => event.preventDefault());
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  return devUrl ? contents.loadURL(devUrl + '/#new-tab')
+    : contents.loadFile(join(__dirname, '../dist-renderer/index.html'), { hash: 'new-tab' });
+}
+
+function sendPaletteData() {
+  const data: PaletteData = {
+    tabs: paletteTabs(database.listTabs(), activeSpaceId),
+    activeTabId, focusedTabId, sidebarWidth: contentBounds.x, theme: activeTheme()
+  };
+  paletteView.webContents.send('browser:new-tab', data);
+}
+
+function layoutPalette() {
+  const [width, height] = window.getContentSize();
+  paletteView.setBounds({ x: 0, y: 0, width, height });
+}
+
+function showPalette() {
+  if (overlayOpen || paletteOpen) return;
+  paletteOpen = true;
+  layoutPalette();
+  window.contentView.addChildView(paletteView);
+  paletteView.webContents.focus();
+  sendPaletteData();
+}
+
+function dismissPalette() {
+  if (!paletteOpen) return;
+  paletteOpen = false;
+  window.contentView.removeChildView(paletteView);
+  paletteView.webContents.send('browser:new-tab', null);
+  focusedView()?.webContents.focus();
+}
+
+function finishPalette(action?: PaletteAction) {
+  dismissPalette();
+  if (!action) return;
+  if (action.kind === 'command') {
+    window.webContents.send('browser:palette-command', action.command);
+    return;
+  }
+  if (action.kind === 'open') {
+    const url = resolveNavigationInput(action.input);
+    if (!url) return;
+    const tab = database.createTab(activeSpaceId, url);
+    if (action.split) openSplit(tab.id);
+    else showTab(tab.id);
+    return;
+  }
+  if (action.split) openSplit(action.id);
+  else showTab(action.id);
+}
+
 function focusAddressBar(address: string) {
   window.webContents.focus();
   window.webContents.send('browser:focus-command-bar', address);
-}
-
-function newTabForInput() {
-  const tab = createTab();
-  focusAddressBar('');
-  return tab;
 }
 
 function activeTheme() {
@@ -346,13 +408,15 @@ function handleShortcut(event: Electron.Event, input: Electron.Input, sourceTabI
   if (!primary || input.shift || input.alt || input.type !== 'keyDown') return;
   const key = input.key.toLowerCase();
   if (sourceTabId) focusedTabId = sourceTabId;
+  if (paletteOpen && key === 'w') { event.preventDefault(); dismissPalette(); return; }
+  if (paletteOpen && (key === 'l' || key === 'f')) dismissPalette();
   if (key === 'l') {
     event.preventDefault();
     const url = focusedView()?.webContents.getURL();
     focusAddressBar(url && url !== NEW_TAB_URL ? url : '');
   }
   if (key === 'f') { event.preventDefault(); window.webContents.focus(); window.webContents.send('browser:focus-find'); publishState(); }
-  if (key === 't') { event.preventDefault(); newTabForInput(); }
+  if (key === 't') { event.preventDefault(); showPalette(); }
   if (key === 'w' && sourceTabId) { event.preventDefault(); closeTab(sourceTabId); }
 }
 
@@ -395,6 +459,7 @@ function createView(tab: BrowserTab) {
 }
 
 function showTab(tabId: string) {
+  dismissPalette();
   const tab = database.listTabs().find((candidate) => candidate.id === tabId);
   if (!tab) return;
   if (tab.id === splitTabId && splitView) {
@@ -590,7 +655,13 @@ function installIPC() {
     void event.sender.loadURL(normalizeInput(text)).catch(() => undefined);
   });
   ipcMain.handle('browser:get-state', () => browserState());
-  ipcMain.handle('browser:create-tab', (_event, input?: string) => input === undefined ? newTabForInput() : createTab(input));
+  ipcMain.handle('browser:create-tab', (_event, input?: string) => input === undefined ? showPalette() : createTab(input));
+  ipcMain.on('browser:palette-ready', event => {
+    if (event.sender === paletteView.webContents && paletteOpen) sendPaletteData();
+  });
+  ipcMain.on('browser:finish-new-tab', (event, action?: PaletteAction) => {
+    if (event.sender === paletteView.webContents && paletteOpen) finishPalette(action);
+  });
   ipcMain.handle('browser:select-tab', (_event, id: string) => showTab(id));
   ipcMain.handle('browser:close-tab', (_event, id: string) => closeTab(id));
   ipcMain.handle('browser:toggle-pin', (_event, id: string) => {
@@ -631,7 +702,8 @@ function installIPC() {
     Menu.buildFromTemplate([{ label: 'Edit Space Theme…', click: () => {
       selectSpace(id);
       window.webContents.send('browser:edit-space-theme', space);
-    } }, { type: 'separator' }, { label: 'Delete Space…', click: () => {
+    } }, { label: 'Import from Arc…', click: () => window.webContents.send('browser:palette-command', 'import') },
+    { type: 'separator' }, { label: 'Delete Space…', click: () => {
       void confirmDeleteSpace(id).catch((error) => {
         dialog.showErrorBox('Space deletion', database.pendingSpaceCleanup().includes(id)
           ? 'The space was deleted. Havril will retry clearing its site data at next launch.'
@@ -747,6 +819,7 @@ async function createWindow() {
   window.webContents.on('render-process-gone', (_event, details) => console.error('Renderer exited', details));
   window.webContents.on('console-message', (details) => console.log(`[renderer:${details.level}] ${details.message}`));
   window.once('ready-to-show', () => { window.show(); window.focus(); app.focus({ steal: true }); });
+  const paletteReady = preparePalette();
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) await window.loadURL(devUrl); else await window.loadFile(join(__dirname, '../dist-renderer/index.html'));
   window.show();
@@ -754,6 +827,7 @@ async function createWindow() {
   window.moveTop();
   app.focus({ steal: true });
   window.on('resize', () => {
+    if (paletteOpen) layoutPalette();
     publishState();
   });
   window.on('blur', () => {
@@ -778,6 +852,8 @@ async function createWindow() {
     activeTabId = splitTabId = focusedTabId = undefined;
     findResult = undefined;
     overlayOpen = false;
+    paletteOpen = false;
+    if (!paletteView.webContents.isDestroyed()) paletteView.webContents.close();
     for (const [tabId, view] of views) {
       clearMiniPlayerStateForTab(tabId);
       if (!view.webContents.isDestroyed()) view.webContents.close();
@@ -785,6 +861,7 @@ async function createWindow() {
     views.clear();
   });
   window.webContents.on('before-input-event', handleShortcut);
+  await paletteReady;
   const rememberedSpace = database.getPreference('activeSpaceId');
   activeSpaceId = database.listSpaces().some((space) => space.id === rememberedSpace) ? rememberedSpace! : database.listSpaces()[0].id;
   applySpaceAppearance();

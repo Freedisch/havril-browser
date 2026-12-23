@@ -293,6 +293,15 @@ export function App() {
     const timer = window.setTimeout(() => setNotice(''), 5000);
     return () => window.clearTimeout(timer);
   }, [notice]);
+  useEffect(() => window.northstar.onPaletteCommand(command => {
+    if (command === 'import') { void importArc(); return; }
+    setSidebarOpen(true);
+    if (command === 'folder' || command === 'space') {
+      setSidebarMode('tabs');
+      if (command === 'folder') newFolder();
+      else newSpace();
+    } else setSidebarMode(command);
+  }), []);
   useEffect(() => window.northstar.onFocusCommandBar((address) => {
     setThemeEdit(null);
     setNameRequest(null);

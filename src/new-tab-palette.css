@@ -1,0 +1,32 @@
+.palette-backdrop { height: 100%; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: rgb(0 0 0 / 38%); user-select: none; }
+.palette-frame { width: min(720px, calc(100% - 32px)); max-height: calc(100vh - 44px); }
+.tab-palette {
+  --hover: color-mix(in srgb, var(--ink) 9%, transparent);
+  --line: color-mix(in srgb, var(--ink) 18%, transparent);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: min(616px, calc(100vh - 44px));
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--raised);
+  border: var(--edge) solid var(--ink);
+  border-radius: var(--radius);
+}
+.palette-search { display: flex; align-items: center; gap: 14px; flex: none; height: 62px; padding: 0 20px; border-bottom: var(--edge) solid var(--ink); }
+.palette-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; font-size: 20px; font-weight: 500; letter-spacing: -.01em; }
+.palette-search input::placeholder { color: var(--muted); }
+.palette-results { padding: 4px 6px 8px; overflow-y: auto; scrollbar-width: none; }
+.palette-heading { padding: 11px 14px 6px; color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
+.palette-option { display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 14px; border-radius: var(--radius); cursor: default; }
+.palette-option > .icon { width: 16px; padding-inline: 1.25px; color: var(--muted); }
+.palette-title, .palette-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.palette-title { flex: 0 1 auto; font-weight: 600; }
+.palette-detail { flex: 1 1 0; min-width: 0; color: var(--muted); }
+.palette-action { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; color: var(--muted); font-size: var(--text-sm); }
+.palette-option[aria-selected="true"] { color: var(--frame); background: var(--ink); box-shadow: inset -5px 0 var(--accent); }
+.palette-option[aria-selected="true"] :is(.icon, .palette-detail, .palette-action) { color: inherit; }
+.tab-palette footer { display: flex; align-items: center; gap: 18px; flex: none; height: 34px; padding: 0 20px; border-top: var(--edge) solid var(--line); color: var(--muted); font-size: var(--text-sm); }
+.tab-palette footer :is(span, button) { display: flex; align-items: center; gap: 7px; }
+.tab-palette footer button { margin-left: auto; }
+.tab-palette footer button:hover { color: var(--ink); }

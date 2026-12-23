@@ -1,3 +1,4 @@
+import type { PaletteAction, PaletteCommand, PaletteData } from '../electron/tab-palette';
 import type { Space } from '../electron/types';
 import type { SpaceTheme } from '../electron/space-theme';
 export type { Space };
@@ -9,6 +10,9 @@ export interface PermissionRequest { id: string; permission: string; origin: str
 export interface FindResult { activeMatchOrdinal: number; matches: number }
 export interface BrowserState { spaces: Space[]; tabs: BrowserTab[]; archivedTabs: BrowserTab[]; folders: Folder[]; history: HistoryEntry[]; downloads: DownloadEntry[]; permissionRequest?: PermissionRequest; findResult?: FindResult; activeSpaceId: string; activeTabId?: string; splitTabId?: string; focusedTabId?: string; canGoBack: boolean; canGoForward: boolean; loading: boolean; zoomFactor: number; miniPlayerEnabled: boolean; miniPlayerTabId?: string }
 export interface NorthstarAPI {
+  onNewTab(callback: (data: PaletteData | null) => void): () => void;
+  finishNewTab(action?: PaletteAction): void;
+  onPaletteCommand(callback: (command: PaletteCommand) => void): () => void;
   getState(): Promise<BrowserState>;
   createTab(input?: string): Promise<void>; selectTab(id: string): Promise<void>; closeTab(id: string): Promise<void>; togglePin(id: string): Promise<void>;
   toggleFavorite(id: string): Promise<void>;

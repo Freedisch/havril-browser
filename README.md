@@ -11,7 +11,7 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Restoreable tab archive plus folder rename/delete actions
 - Right-click or use a tab’s ellipsis menu for split, favorite, pin, archive, and permanent-close actions
 - Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
-- Inline address bar (`⌘L`), find in page (`⌘F`), and new tab (`⌘T`)
+- Inline address bar (`⌘L`), find in page (`⌘F`), and a focused search field on each new tab (`⌘T`)
 - System appearance by default, with optional per-space Light and Dark overrides
 - Local SQLite storage in the Electron user-data directory
 - Local browsing history and a download manager that saves into the system Downloads folder

@@ -1,8 +1,21 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { PaletteAction, PaletteCommand, PaletteData } from './tab-palette';
 import type { SpaceTheme } from './space-theme';
 import type { BrowserState, Space } from './types';
 
 const api = {
+  onNewTab: (callback: (data: PaletteData | null) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, data: PaletteData | null) => callback(data);
+    ipcRenderer.on('browser:new-tab', handler);
+    ipcRenderer.send('browser:palette-ready');
+    return () => ipcRenderer.removeListener('browser:new-tab', handler);
+  },
+  finishNewTab: (action?: PaletteAction) => ipcRenderer.send('browser:finish-new-tab', action),
+  onPaletteCommand: (callback: (command: PaletteCommand) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, command: PaletteCommand) => callback(command);
+    ipcRenderer.on('browser:palette-command', handler);
+    return () => ipcRenderer.removeListener('browser:palette-command', handler);
+  },
   getState: (): Promise<BrowserState> => ipcRenderer.invoke('browser:get-state'),
   createTab: (input?: string) => ipcRenderer.invoke('browser:create-tab', input),
   selectTab: (id: string) => ipcRenderer.invoke('browser:select-tab', id),
