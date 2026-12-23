@@ -11,6 +11,10 @@ import { keychainCipher } from './features/credentials/keychain';
 
 chooseProfile();
 
+// Remote debugging would let another program drive Havril's own pages, which can reach saved passwords and the keychain
+// access the user granted Havril. The packaged app refuses it; flip-fuses.mjs closes the Node.js ways in.
+if (app.isPackaged && ['remote-debugging-port', 'remote-debugging-pipe'].some((name) => app.commandLine.hasSwitch(name))) app.exit(1);
+
 let quitting: (() => void) | undefined;
 
 app.whenReady().then(async () => {
