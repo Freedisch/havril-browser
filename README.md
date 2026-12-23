@@ -30,14 +30,13 @@ For a production-style local run:
 npm start
 ```
 
-To compile a standalone Apple-silicon macOS app:
+To build and install Havril on an Apple-silicon Mac, run
 
 ```bash
 npm run package:mac
-open release/Havril-darwin-arm64/Havril.app
 ```
 
-The packaging command applies an ad-hoc local signature so the app is runnable on this Mac. Distribution-grade signing and notarization require your own Apple Developer identity.
+Each successful package installs the signed build at `/Applications/Havril.app`. Launch it from Applications or the Dock. If Havril is already running, quit and reopen it to use the update. The build uses an ad-hoc local signature. Distribution-grade signing and notarization require your own Apple Developer identity.
 
 ## Data ownership
 
