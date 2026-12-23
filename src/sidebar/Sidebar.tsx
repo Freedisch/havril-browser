@@ -9,7 +9,9 @@ import { draggedTab } from './drag';
 import { SidebarTree } from './FolderTree';
 import { useGlyphs } from './hooks';
 import { useSidebarMotion } from './motion';
+import { CredentialCard, ImportOfferCard } from './CredentialCard';
 import { ArchivePanel, DownloadsPanel, HistoryPanel, PermissionCard } from './Panels';
+import { PasswordsPanel } from './PasswordsPanel';
 import { useSpaceSwipe } from './spaceSwipe';
 import { FavoriteTile } from './TabItems';
 
@@ -41,7 +43,7 @@ export function Sidebar({ state, ui, hidden, updateUi, onRequest }: SidebarProps
   useSidebarMotion(treeRef, state.activeSpaceId, state.spaces.findIndex((space) => space.id === state.activeSpaceId), activeTab?.id);
   useSpaceSwipe(sidebarRef, treeRef, state.spaces.map((space) => space.id), state.activeSpaceId);
 
-  const togglePanel = (panel: 'history' | 'downloads' | 'archive') => updateUi({ mode: mode === panel ? 'tabs' : panel });
+  const togglePanel = (panel: 'history' | 'downloads' | 'archive' | 'passwords') => updateUi({ mode: mode === panel ? 'tabs' : panel });
   const closePanel = () => updateUi({ mode: 'tabs' });
   const toggleFolder = (id: string) => updateUi({ openFolders: { [id]: !(openFolders[id] ?? true) } });
 
@@ -101,10 +103,13 @@ export function Sidebar({ state, ui, hidden, updateUi, onRequest }: SidebarProps
       }}><div className="section-heading"><p className="section-label">Today</p></div><SidebarTree pinned={false} folders={spaceFolders} tabs={spaceTabs} focusedTabId={state.focusedTabId ?? state.activeTabId} splitTabId={state.splitTabId} openFolders={openFolders} onToggle={toggleFolder} onOrganize={organizeTab} onRename={(folder) => onRequest({ kind: 'rename-folder', folder })} onDelete={deleteFolder} onCreateChild={(folder) => onRequest({ kind: 'new-folder', parent: folder })} /></section>
       </> : mode === 'history' ? <HistoryPanel state={state} onClose={closePanel} />
       : mode === 'downloads' ? <DownloadsPanel state={state} onClose={closePanel} />
+      : mode === 'passwords' ? <PasswordsPanel onClose={closePanel} />
       : <ArchivePanel state={state} onClose={closePanel} />}
     </div>
 
     {state.permissionRequest && <PermissionCard request={state.permissionRequest} />}
+    {state.credentialPrompt && <CredentialCard key={state.credentialPrompt.id} prompt={state.credentialPrompt} />}
+    {!state.credentialPrompt && state.importOffer && <ImportOfferCard sources={state.importOffer} />}
 
     <footer className="sidebar-footer">
       <nav className="spaces" aria-label="Spaces">
@@ -114,6 +119,8 @@ export function Sidebar({ state, ui, hidden, updateUi, onRequest }: SidebarProps
       <button className={`icon-button ${mode === 'history' ? 'selected' : ''}`} title="History" onClick={() => togglePanel('history')}><Icon name="clock" /></button>
       <button className={`icon-button ${mode === 'downloads' ? 'selected' : ''} ${downloading ? 'busy' : ''}`} title="Downloads" onClick={() => togglePanel('downloads')}><Icon name="download" /></button>
       <button className={`icon-button ${mode === 'archive' ? 'selected' : ''}`} title="Archived tabs" onClick={() => togglePanel('archive')}><Icon name="archive" /></button>
+      <button className={`icon-button ${mode === 'passwords' ? 'selected' : ''}`} title="Passwords" onClick={() => togglePanel('passwords')}><Icon name="key" /></button>
+      <button className="icon-button" title="Settings" onClick={() => window.northstar.openSettings()}><Icon name="gear" /></button>
     </footer>
   </aside>
 }

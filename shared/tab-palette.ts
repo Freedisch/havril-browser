@@ -1,7 +1,7 @@
 import type { SpaceTheme } from './space-theme';
 import type { BrowserTab } from './types';
 
-export type PaletteCommand = 'folder' | 'space' | 'history' | 'downloads' | 'archive' | 'import';
+export type PaletteCommand = 'folder' | 'space' | 'history' | 'downloads' | 'archive' | 'passwords' | 'settings' | 'import';
 export type PaletteAction =
   | { kind: 'command'; command: PaletteCommand }
   | { kind: 'open'; input: string; split: boolean }

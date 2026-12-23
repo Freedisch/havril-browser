@@ -1,3 +1,4 @@
+import type { CredentialImportSource, CredentialPrompt } from './credentials';
 import type { SpaceTheme } from './space-theme';
 
 export interface Space {
@@ -72,6 +73,9 @@ export interface BrowserState {
   history: HistoryEntry[];
   downloads: DownloadEntry[];
   permissionRequest?: PermissionRequest;
+  credentialPrompt?: CredentialPrompt;
+  /** Browser profiles Havril offers, once, to import passwords from. */
+  importOffer?: CredentialImportSource[];
   findResult?: FindResult;
   activeSpaceId: string;
   activeTabId?: string;

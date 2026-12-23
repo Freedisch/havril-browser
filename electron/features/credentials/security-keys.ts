@@ -1,7 +1,7 @@
 import { dialog, type BrowserWindow, type Session } from 'electron';
 
 /** Lets the user choose among a security key's passkeys. See PASSKEYS.md. */
-export function attachPasskeyPicker(spaceSession: Session, window: () => BrowserWindow) {
+export function attachSecurityKeyPicker(spaceSession: Session, window: () => BrowserWindow) {
   spaceSession.on('select-webauthn-account', async (_event, details, callback) => {
     let selectedCredentialId: string | undefined;
     try {

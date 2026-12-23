@@ -1,3 +1,4 @@
+import type { BrowserImportReport, CredentialAnswer, CredentialImportResult, CredentialImportSource, CredentialList, CredentialSettings, CredentialSettingsView } from './credentials';
 import type { SidebarRequest, SidebarUi } from './sidebar-peek';
 import type { SpaceTheme } from './space-theme';
 import type { PaletteAction, PaletteCommand, PaletteData } from './tab-palette';
@@ -45,6 +46,29 @@ export interface NorthstarAPI {
   toggleMiniPlayer(): Promise<boolean>;
   respondPermission(id: string, allow: boolean): Promise<void>;
   revealDownload(path: string): Promise<void>;
+  respondCredentialPrompt(id: string, answer: CredentialAnswer): Promise<void>;
+  listCredentials(): Promise<CredentialList>;
+  /** After Touch ID; null if the user cancelled it. */
+  revealPassword(id: string): Promise<string | null>;
+  copyCredential(id: string, field: 'username' | 'password'): Promise<boolean>;
+  updateLogin(id: string, changes: { username?: string; password?: string }): Promise<void>;
+  deleteLogin(id: string): Promise<void>;
+  deletePasskey(id: string): Promise<void>;
+  allowSaving(origin: string): Promise<void>;
+  credentialImportSources(): Promise<CredentialImportSource[]>;
+  /** From a browser profile, or with no source, from a file the user picks. */
+  importCredentials(sourceId?: string): Promise<CredentialImportResult>;
+  onCredentialsChanged(callback: () => void): () => void;
+  /** Opens the Settings pop-up in Havril's window, from wherever the request comes. */
+  openSettings(): void;
+  credentialSettings(): Promise<CredentialSettingsView>;
+  updateCredentialSettings(changes: Partial<CredentialSettings>): Promise<CredentialSettingsView>;
+  /** Imports now from the browser profiles chosen in Settings. */
+  importFromBrowsers(): Promise<BrowserImportReport>;
+  /** The answer to the offer to import from other browsers. */
+  answerImportOffer(action: 'import' | 'choose' | 'dismiss'): Promise<void>;
+  /** After Havril imported from other browsers on its own. */
+  onBrowsersImported(callback: (report: BrowserImportReport) => void): () => void;
   setContentBounds(bounds: ContentBounds): void;
   setSidebarCollapsed(collapsed: boolean): void;
   onSidebarPeek(callback: (peeking: boolean, slide: boolean) => void): () => void;

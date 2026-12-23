@@ -15,7 +15,7 @@ interface Frame { x: number; y: number; height: number }
 
 /** What is open in the sidebar, shared by the shell and the peeking sidebar. */
 export interface SidebarUi {
-  mode: 'tabs' | 'history' | 'downloads' | 'archive';
+  mode: 'tabs' | 'history' | 'downloads' | 'archive' | 'passwords';
   pinnedOpen: boolean;
   favoritesOpen: boolean;
   openFolders: Record<string, boolean>;

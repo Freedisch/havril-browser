@@ -11,7 +11,8 @@ export class Shortcuts {
     private readonly tabs: TabManager,
     private readonly palette: PaletteOverlay,
     private readonly zoom: PageZoom,
-    private readonly publish: () => void
+    private readonly publish: () => void,
+    private readonly openSettings: () => void
   ) {}
 
   /** `sourceTabId` is the tab whose page had the keys, if any. */
@@ -40,6 +41,7 @@ export class Shortcuts {
       this.publish();
     }
     if (key === 't') { event.preventDefault(); this.palette.show(); }
+    if (key === ',') { event.preventDefault(); this.openSettings(); }
     if (key === 'w' && sourceTabId) { event.preventDefault(); this.tabs.close(sourceTabId); }
   };
 

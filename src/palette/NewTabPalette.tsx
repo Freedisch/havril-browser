@@ -12,6 +12,8 @@ const commands: { id: PaletteCommand; title: string; icon: IconName }[] = [
   { id: 'history', title: 'History', icon: 'clock' },
   { id: 'downloads', title: 'Downloads', icon: 'download' },
   { id: 'archive', title: 'Archived Tabs', icon: 'archive' },
+  { id: 'passwords', title: 'Passwords', icon: 'key' },
+  { id: 'settings', title: 'Settings', icon: 'gear' },
   { id: 'import', title: 'Import from Arc', icon: 'import' }
 ];
 

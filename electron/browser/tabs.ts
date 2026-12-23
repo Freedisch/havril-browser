@@ -330,7 +330,8 @@ export class TabManager {
 
   private createView(tab: BrowserTab) {
     const partition = spacePartition(tab.spaceId);
-    const view = new WebContentsView({ webPreferences: { partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true } });
+    // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
+    const view = new WebContentsView({ webPreferences: { partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegrationInSubFrames: true } });
     const contents = view.webContents;
     contents.setZoomFactor(this.zoom.factor);
     const url = restoredTabURL(tab.url);

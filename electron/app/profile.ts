@@ -31,3 +31,8 @@ export function databasePath() {
   mkdirSync(dirname(path), { recursive: true });
   return path;
 }
+
+/** Saved passwords and passkeys, kept apart from browsing data. */
+export function credentialsPath() {
+  return join(dirname(databasePath()), 'credentials.sqlite');
+}

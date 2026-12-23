@@ -2,19 +2,24 @@
 import { app, BrowserWindow, nativeTheme } from 'electron';
 import { registerIpc } from './app/ipc';
 import { installAppMenu } from './app/menu';
-import { chooseProfile, databasePath } from './app/profile';
+import { chooseProfile, credentialsPath, databasePath } from './app/profile';
 import { createServices } from './app/services';
 import { createWindow, type StartupHooks } from './app/window';
 import { BrowserDatabase } from './db/database';
+import { CredentialVault } from './db/vault';
+import { keychainCipher } from './features/credentials/keychain';
 
 chooseProfile();
 
 let quitting: (() => void) | undefined;
 
 app.whenReady().then(async () => {
-  installAppMenu();
-  const services = createServices(new BrowserDatabase(databasePath()));
-  const { spaces, zoom, miniPlayer, appearance, permissions } = services;
+  // The capture harness is development code: load it only for `npm run capture`.
+  const capture = process.env.NORTHSTAR_CAPTURE_PATH ? await import('./dev/capture-harness.js') : undefined;
+  const vault = capture ? capture.captureVault() : new CredentialVault(credentialsPath(), keychainCipher());
+  const services = createServices(new BrowserDatabase(databasePath()), vault);
+  const { spaces, zoom, miniPlayer, appearance, permissions, credentialPrompts, browserImports, openSettings } = services;
+  installAppMenu(openSettings);
   spaces.clearPendingData();
   zoom.restore();
   miniPlayer.restore();
@@ -23,13 +28,13 @@ app.whenReady().then(async () => {
   quitting = () => {
     miniPlayer.stopWatching();
     permissions.denyPending();
+    credentialPrompts.cancel();
   };
 
-  // The capture harness is development code: load it only for `npm run capture`.
-  const hooks: StartupHooks = process.env.NORTHSTAR_CAPTURE_PATH
-    ? (await import('./dev/capture-harness.js')).captureHooks(services)
-    : {};
+  const hooks: StartupHooks = capture ? capture.captureHooks(services) : {};
   await createWindow(services, hooks);
+  // Reads other browsers' keychains, so never in the capture run. Waits so the window is up when macOS asks.
+  if (!capture) setTimeout(() => void browserImports.atLaunch().catch((error) => console.error('Importing from other browsers failed', error)), 3000);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) void createWindow(services); });
 });
 

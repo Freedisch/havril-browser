@@ -1,6 +1,7 @@
 // Sandboxed preloads can only load Electron's own modules, so every other import here must be `import type`.
 import { contextBridge, ipcRenderer } from 'electron';
 import type { NorthstarAPI } from '../../shared/api';
+import type { BrowserImportReport, CredentialAnswer, CredentialSettings } from '../../shared/credentials';
 import type { PaletteAction, PaletteCommand, PaletteData } from '../../shared/tab-palette';
 import type { SidebarRequest, SidebarUi } from '../../shared/sidebar-peek';
 import type { SpaceTheme } from '../../shared/space-theme';
@@ -53,6 +54,31 @@ const api: NorthstarAPI = {
   toggleMiniPlayer: (): Promise<boolean> => ipcRenderer.invoke('browser:toggle-mini-player'),
   respondPermission: (id: string, allow: boolean) => ipcRenderer.invoke('browser:respond-permission', id, allow),
   revealDownload: (path: string) => ipcRenderer.invoke('browser:reveal-download', path),
+  respondCredentialPrompt: (id: string, answer: CredentialAnswer) => ipcRenderer.invoke('vault:respond-prompt', id, answer),
+  listCredentials: () => ipcRenderer.invoke('vault:list'),
+  revealPassword: (id: string) => ipcRenderer.invoke('vault:reveal', id),
+  copyCredential: (id: string, field: 'username' | 'password') => ipcRenderer.invoke('vault:copy', id, field),
+  updateLogin: (id: string, changes: { username?: string; password?: string }) => ipcRenderer.invoke('vault:update-login', id, changes),
+  deleteLogin: (id: string) => ipcRenderer.invoke('vault:delete-login', id),
+  deletePasskey: (id: string) => ipcRenderer.invoke('vault:delete-passkey', id),
+  allowSaving: (origin: string) => ipcRenderer.invoke('vault:allow-saving', origin),
+  credentialImportSources: () => ipcRenderer.invoke('vault:import-sources'),
+  importCredentials: (sourceId?: string) => ipcRenderer.invoke('vault:import', sourceId),
+  onCredentialsChanged: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('vault:changed', handler);
+    return () => ipcRenderer.removeListener('vault:changed', handler);
+  },
+  openSettings: () => ipcRenderer.send('browser:open-settings'),
+  credentialSettings: () => ipcRenderer.invoke('vault:settings'),
+  updateCredentialSettings: (changes: Partial<CredentialSettings>) => ipcRenderer.invoke('vault:update-settings', changes),
+  importFromBrowsers: () => ipcRenderer.invoke('vault:import-browsers'),
+  answerImportOffer: (action: 'import' | 'choose' | 'dismiss') => ipcRenderer.invoke('vault:answer-import-offer', action),
+  onBrowsersImported: (callback: (report: BrowserImportReport) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, report: BrowserImportReport) => callback(report);
+    ipcRenderer.on('vault:browsers-imported', handler);
+    return () => ipcRenderer.removeListener('vault:browsers-imported', handler);
+  },
   setContentBounds: (bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.send('browser:set-content-bounds', bounds),
   setSidebarCollapsed: (collapsed: boolean) => ipcRenderer.send('browser:set-sidebar-collapsed', collapsed),
   onSidebarPeek: (callback: (peeking: boolean, slide: boolean) => void) => {

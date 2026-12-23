@@ -5,12 +5,16 @@ import type { Services } from '../app/services';
 import type { StartupHooks } from '../app/window';
 import { NEW_TAB_URL, normalizeInput } from '../browser/new-tab-page';
 import { spacePartition } from '../browser/sessions';
+import { isolateBrowserImports, runCredentialChecks, runSettingsChecks } from './credentials-check';
+
+export { captureVault } from './credentials-check';
 
 /**
  * `npm run capture` starts Havril with a throwaway profile, takes screenshots and drives the real shell through its
  * main features. Any failed check throws, so the run fails. Production code never imports this file.
  */
 export function captureHooks(services: Services): StartupHooks {
+  isolateBrowserImports(services);
   let navigationRequest = '';
   services.tabs.onNavigate = (target) => { navigationRequest = target; };
   return {
@@ -50,7 +54,8 @@ function seedFixtures({ db, tabs, permissions }: Services) {
   });
 }
 
-async function runChecks({ db, shell, tabs, miniPlayer }: Services, navigationRequestOf: () => string) {
+async function runChecks(services: Services, navigationRequestOf: () => string) {
+  const { db, shell, tabs, miniPlayer } = services;
   const diagnostics = await shell.window.webContents.executeJavaScript(`({
     readyState: document.readyState,
     rootChildren: document.querySelector('#root')?.childElementCount ?? -1,
@@ -262,6 +267,9 @@ async function runChecks({ db, shell, tabs, miniPlayer }: Services, navigationRe
     };
     console.log('Import persistence diagnostics', importCheck);
     if (Object.values(importCheck).some((value) => !value)) throw new Error('Import persistence check failed');
+    const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
+    await runCredentialChecks(services, capturePath);
+    await runSettingsChecks(services, capturePath);
   }
   if (process.env.NORTHSTAR_CAPTURE_AND_QUIT === '1') app.quit();
 }

@@ -10,7 +10,7 @@ export interface StartupHooks {
 }
 
 export async function createWindow(services: Services, hooks: StartupHooks = {}) {
-  const { db, shell, tabs, palette, sidebar, shortcuts, miniPlayer, permissions, appearance, publishState } = services;
+  const { db, shell, tabs, palette, sidebar, shortcuts, miniPlayer, permissions, credentialPrompts, appearance, publishState } = services;
   const window = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 620, show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#141417' : '#f3f3f5',
@@ -41,6 +41,7 @@ export async function createWindow(services: Services, hooks: StartupHooks = {})
     sidebar.reset();
     miniPlayer.stopWatching();
     permissions.denyPending();
+    credentialPrompts.cancel();
     tabs.detach();
     palette.reset();
     for (const { webContents } of [shell.palette, shell.sidebar]) if (!webContents.isDestroyed()) webContents.close();

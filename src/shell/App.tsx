@@ -9,13 +9,16 @@ import { useGlyphs, useSidebarUi } from '../sidebar/hooks';
 import { Sidebar } from '../sidebar/Sidebar';
 import { SpaceThemeEditor } from '../theme/SpaceThemeEditor';
 import { useBrowserState } from '../state';
+import { describeBrowserImport } from '@shared/credentials';
 import { NameDialog, type NameRequest } from './NameDialog';
+import { SettingsDialog } from './SettingsDialog';
 
 export function App() {
   const state = useBrowserState();
   const [nameRequest, setNameRequest] = useState<NameRequest | null>(null);
   const [themeEdit, setThemeEdit] = useState<{ id: string; draft: SpaceTheme } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [command, setCommand] = useState('');
   const [notice, setNotice] = useState('');
   const [ui, updateUi] = useSidebarUi();
@@ -43,13 +46,16 @@ export function App() {
   const splitCandidate = spaceTabs.find((tab) => tab.id !== state.activeTabId);
 
   useEffect(() => { window.northstar.setSidebarCollapsed(!sidebarOpen); }, [sidebarOpen]);
+  // Questions from pages show in the sidebar, so it opens for them.
   const permissionId = state.permissionRequest?.id;
+  const credentialPromptId = state.credentialPrompt?.id;
   useEffect(() => {
-    if (permissionId) setSidebarOpen(true);
-  }, [permissionId]);
+    if (permissionId || credentialPromptId) setSidebarOpen(true);
+  }, [permissionId, credentialPromptId]);
   useEffect(() => window.northstar.onEditSpaceTheme(space => {
     setCommandOpen(false);
     setNameRequest(null);
+    setSettingsOpen(false);
     setThemeEdit({ id: space.id, draft: space.theme ?? defaultTheme(space.color) });
   }), []);
   const handleRequest = (request: SidebarRequest) => {
@@ -72,8 +78,16 @@ export function App() {
     const timer = window.setTimeout(() => setNotice(''), 5000);
     return () => window.clearTimeout(timer);
   }, [notice]);
+  useEffect(() => window.northstar.onBrowsersImported(report => setNotice(describeBrowserImport(report))), []);
   useEffect(() => window.northstar.onPaletteCommand(command => {
     if (command === 'import') { void importArc(); return; }
+    if (command === 'settings') {
+      setCommandOpen(false);
+      setNameRequest(null);
+      setThemeEdit(null);
+      setSettingsOpen(true);
+      return;
+    }
     setSidebarOpen(true);
     if (command === 'folder' || command === 'space') {
       updateUi({ mode: 'tabs' });
@@ -83,19 +97,21 @@ export function App() {
   useEffect(() => window.northstar.onFocusCommandBar((address) => {
     setThemeEdit(null);
     setNameRequest(null);
+    setSettingsOpen(false);
     setCommand(address); setCommandOpen(true);
     requestAnimationFrame(() => commandRef.current?.select());
   }), []);
   useEffect(() => window.northstar.onFocusFind(() => {
     setThemeEdit(null);
     setNameRequest(null);
+    setSettingsOpen(false);
     setCommandOpen(false);
     setFindOpen(true);
     requestAnimationFrame(() => findRef.current?.select());
   }), []);
   useEffect(() => {
-    window.northstar.setOverlayOpen(Boolean(nameRequest) || Boolean(editingSpace));
-  }, [nameRequest, !!editingSpace]);
+    window.northstar.setOverlayOpen(Boolean(nameRequest) || Boolean(editingSpace) || settingsOpen);
+  }, [nameRequest, !!editingSpace, settingsOpen]);
   useEffect(() => { setCommandOpen(false); }, [activeTab?.id]);
   useLayoutEffect(() => {
     const element = contentRef.current;
@@ -186,5 +202,8 @@ export function App() {
       onSave={() => window.northstar.saveSpaceTheme(editingSpace.id, themeEdit.draft)}
       onClose={() => setThemeEdit(null)} />}
     {nameRequest && <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />}
+    {settingsOpen && <SettingsDialog miniPlayerEnabled={state.miniPlayerEnabled} onToggleMiniPlayer={() => void window.northstar.toggleMiniPlayer()}
+      onManagePasswords={() => { setSettingsOpen(false); setSidebarOpen(true); updateUi({ mode: 'passwords' }); }}
+      onClose={() => setSettingsOpen(false)} />}
   </main>;
 }
