@@ -6,6 +6,7 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 
 - Real Chromium-backed tabs
 - Spaces with isolated persistent browser sessions; swipe sideways over the sidebar to switch between them
+- Swipe right with two fingers over a page to go back, and left to go forward
 - Favorites, pinned tabs, recursively nested collapsible folders, and drag-and-drop organization
 - Two-page split view with independent pane focus and restored split sessions
 - Restoreable tab archive plus folder rename/delete actions

@@ -267,9 +267,44 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     };
     console.log('Import persistence diagnostics', importCheck);
     if (Object.values(importCheck).some((value) => !value)) throw new Error('Import persistence check failed');
+    await runHistorySwipeCheck(services);
     const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
     await runCredentialChecks(services, capturePath);
     await runSettingsChecks(services, capturePath);
   }
   if (process.env.NORTHSTAR_CAPTURE_AND_QUIT === '1') app.quit();
+}
+
+/** Swipes over real pages with wheel events: back, forward, and over content that uses the swipe itself. */
+async function runHistorySwipeCheck({ tabs }: Services) {
+  const contents = tabs.focusedView()!.webContents;
+  const page = (name: string, body = '') => `data:text/html,<title>${name}</title><body style="margin:0;height:100vh">${body}`;
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** Swipes with the fingers to the right (1) or left (-1), with fading momentum, and returns the page that is then open. */
+  const swipe = async (fingers: 1 | -1, vertical = 0) => {
+    for (const size of [2, 8, 20, 35, 50, 60, ...Array.from({ length: 40 }, (_, index) => 55 * .9 ** index)]) {
+      contents.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: fingers * size, deltaY: vertical * size, hasPreciseScrollingDeltas: true, canScroll: true });
+      await wait(16);
+    }
+    await wait(700);
+    return contents.getTitle();
+  };
+  await contents.loadURL(page('One'));
+  await contents.loadURL(page('Two'));
+  await contents.loadURL(page('Three'));
+  const back = await swipe(1);
+  const backAgain = await swipe(1);
+  const forward = await swipe(-1);
+  const scrolling = await swipe(1, -3);
+  await contents.loadURL(page('Carousel', '<div id="c" style="overflow-x:auto;height:100vh"><div style="width:9000px;height:10px"></div></div>'));
+  await contents.executeJavaScript(`document.querySelector('#c').scrollLeft = 300`);
+  const carousel = await swipe(1);
+  const pastCarousel = await swipe(1);
+  await contents.loadURL(page('Map'));
+  await contents.executeJavaScript(`addEventListener('wheel', (event) => event.preventDefault(), { passive: false }); undefined`);
+  const map = await swipe(1);
+  const result = { back, backAgain, forward, scrolling, carousel, pastCarousel, map };
+  console.log('History swipe diagnostics', result);
+  const expected = { back: 'Two', backAgain: 'One', forward: 'Two', scrolling: 'Two', carousel: 'Carousel', pastCarousel: 'Two', map: 'Map' };
+  if (JSON.stringify(result) !== JSON.stringify(expected)) throw new Error('History swipe check failed');
 }

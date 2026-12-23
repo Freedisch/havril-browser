@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
-import { spaceSwipe, SWIPE_GAP } from '@shared/space-swipe';
+import { sidewaysSwipe, SWIPE_GAP } from '@shared/swipe';
 
 /** Swiping sideways over the sidebar switches Spaces. `content` leans with the fingers until then. */
 export function useSpaceSwipe(sidebar: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, spaceIds: string[], activeId: string) {
@@ -10,7 +10,7 @@ export function useSpaceSwipe(sidebar: RefObject<HTMLElement | null>, content: R
   useEffect(() => {
     const element = sidebar.current;
     if (!element) return;
-    const swipe = spaceSwipe();
+    const swipe = sidewaysSwipe();
     let settle = 0;
     const lean = (offset: number) => { if (content.current) content.current.style.transform = offset ? `translateX(${-offset}px)` : ''; };
     const letGo = () => {
