@@ -101,6 +101,23 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
       return true;
     })()`);
     if (!disclosuresWork) throw new Error('Favorites and Pinned must start collapsed and toggle independently');
+    const foldersWork = await shell.window.webContents.executeJavaScript(`(async () => {
+      const section = document.querySelector('button[aria-controls="pinned-items"]');
+      section.click();
+      await Promise.resolve();
+      const folder = document.querySelector('#pinned-items .folder-row');
+      const states = [];
+      for (let click = 0; click < 3; click += 1) {
+        states.push(folder?.getAttribute('aria-expanded') + ':' + Boolean(folder?.parentElement.querySelector('.folder-tabs')));
+        folder?.click();
+        await Promise.resolve();
+      }
+      folder?.click();
+      section.click();
+      await Promise.resolve();
+      return states.join() === 'false:false,true:true,false:false';
+    })()`);
+    if (!foldersWork) throw new Error('Folders must start closed and open with a click');
     const commandTestInput = process.env.NORTHSTAR_NAVIGATION_CHECK_URL ?? 'example.com';
     const expectedNavigation = normalizeInput(commandTestInput);
     const commandInputCheck = await shell.window.webContents.executeJavaScript(`(async () => {

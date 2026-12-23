@@ -45,7 +45,7 @@ export function Sidebar({ state, ui, hidden, updateUi, onRequest }: SidebarProps
 
   const togglePanel = (panel: 'history' | 'downloads' | 'archive' | 'passwords') => updateUi({ mode: mode === panel ? 'tabs' : panel });
   const closePanel = () => updateUi({ mode: 'tabs' });
-  const toggleFolder = (id: string) => updateUi({ openFolders: { [id]: !(openFolders[id] ?? true) } });
+  const toggleFolder = (id: string) => updateUi({ openFolders: { [id]: !openFolders[id] } });
 
   const organizeTab = async (tabId: string, folderId: string | null, beforeTabId?: string, favorite = false, pinned?: boolean) => {
     const tab = state.tabs.find((candidate) => candidate.id === tabId);
