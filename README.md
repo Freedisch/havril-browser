@@ -41,20 +41,38 @@ npm run package:mac
 
 Each successful package installs the signed build at `/Applications/Havril.app`. Launch it from Applications or the Dock. If Havril is already running, quit and reopen it to use the update. The build uses an ad-hoc local signature. Distribution-grade signing and notarization require your own Apple Developer identity.
 
+## Project structure
+
+```
+shared/      Code both processes use: data types, the window.northstar API, layout numbers, pure logic.
+             It must not import Electron, Node or React. The renderer imports it as @shared/….
+electron/    The main process.
+  main.ts      App lifecycle only.
+  app/         Startup and wiring: profile, menu, services.ts (creates and connects everything), window, IPC.
+  browser/     Window and pages: tabs and split view, overlays, zoom, shortcuts, appearance, Space sessions.
+  features/    Mini-player, permissions, downloads, passkeys, Spaces, Arc import.
+  db/          SQLite storage. It receives its file path, so it can run without Electron.
+  preload/     The bridges into Havril's renderers and into web pages.
+  dev/         The `npm run capture` harness. Production code never imports it.
+src/         The renderer: shell/ (toolbar and dialogs), sidebar/, palette/ (⌘T), theme/, components/, styles/.
+```
+
+Dependencies point one way: `app` → `features` → `browser` → `db` → `shared`. Each part receives what it needs from `app/services.ts` instead of reaching for globals. Tests sit beside the code they test, and `npm test` runs them all.
+
 ## Design
 
 Havril's interface is built from the blocks in its icon.
 
-- `electron/space-look.ts` turns a Space's theme into its colors, its mark and the block field on the start page. Tests check that text stays readable for any color, strength and appearance.
-- `src/tokens.css` holds shared sizes, type and motion. `electron/layout.ts` holds the page corner size and split gap, which the native page views need too.
-- `src/icons.tsx` draws every icon on a 9 × 9 grid. To add one, add a drawing.
-- `electron/new-tab.ts` is the start page. Tabs save its address, so when you change it, add the old address to `electron/legacy-new-tab.ts`.
+- `shared/space-look.ts` turns a Space's theme into its colors, its mark and the block field on the start page. Tests check that text stays readable for any color, strength and appearance.
+- `src/styles/tokens.css` holds shared sizes, type and motion. `shared/layout.ts` holds the page corner size and split gap, which the native page views need too.
+- `src/components/icons.tsx` draws every icon on a 9 × 9 grid. To add one, add a drawing.
+- `electron/browser/new-tab-page.ts` is the start page. Tabs save its address, so when you change it, add the old address to `electron/browser/legacy-new-tab.ts`.
 
 Some motion code comes from Melon, and the typeface is Archivo. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Data ownership
 
-The editable source code is this directory; renderer code is in `src/` and the Electron/Chromium runtime is in `electron/`. Browser organization, history, and download metadata live in `northstar.sqlite`. Chromium cookies and site storage use per-space Electron session partitions. The Arc importer defaults to the current `StorableSidebar.json`, reads it without modifying Arc, and copies only Space presentation, sidebar hierarchy, favorites, folder names, and HTTP(S) tab titles, URLs, activity times, placement, and ordering. Empty and nested folders are retained. Arc split-view wrappers are imported as adjacent sibling tabs because Havril manages split view independently. Passwords, cookies, encryption keys, sessions, and WebAuthn credentials are never copied.
+The editable source code is this directory (see [Project structure](#project-structure)). Browser organization, history, and download metadata live in `northstar.sqlite`. Chromium cookies and site storage use per-space Electron session partitions. The Arc importer defaults to the current `StorableSidebar.json`, reads it without modifying Arc, and copies only Space presentation, sidebar hierarchy, favorites, folder names, and HTTP(S) tab titles, URLs, activity times, placement, and ordering. Empty and nested folders are retained. Arc split-view wrappers are imported as adjacent sibling tabs because Havril manages split view independently. Passwords, cookies, encryption keys, sessions, and WebAuthn credentials are never copied.
 
 Automatic mini-player is enabled by default and can be toggled with the Picture-in-Picture button in the toolbar. It selects the largest visible, actively playing HTML5 video, uses Chromium's native Picture-in-Picture window, and returns the video to its page when the source tab becomes visible again. Sites can disable Picture-in-Picture, and canvas-rendered or some DRM-protected video may not be eligible.
 
