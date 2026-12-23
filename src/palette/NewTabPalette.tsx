@@ -99,7 +99,10 @@ function Palette({ data }: { data: PaletteData }) {
       if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
     }}>
       <label className="palette-search">
-        <Icon name="search" size={18} />
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <circle cx="7.5" cy="7.5" r="5.4" />
+          <path d="M11.5 11.5 16 16" strokeLinecap="round" />
+        </svg>
         <input autoFocus role="combobox" aria-label="Search or enter address" aria-expanded="true" aria-controls="palette-results"
           aria-activedescendant={'choice-' + selected} aria-autocomplete="list" placeholder="Search or enter address..."
           spellCheck={false} autoComplete="off" value={query} onKeyDown={keyDown}
