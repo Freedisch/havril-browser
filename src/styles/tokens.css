@@ -1,4 +1,4 @@
-/* Shared design values. Space colors come from electron/space-look.ts; corner sizes of web pages from electron/layout.ts. */
+/* Shared design values. Space colors come from shared/space-look.ts; corner sizes of web pages from shared/layout.ts. */
 @font-face {
   font-family: "Archivo";
   font-weight: 100 900;

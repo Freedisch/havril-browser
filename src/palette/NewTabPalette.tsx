@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEve
 import { resolveAddress } from '@shared/navigation';
 import { recentTabs, type PaletteCommand, type PaletteData } from '@shared/tab-palette';
 import { spaceVariables } from '@shared/space-look';
-import { Favicon } from './Favicon';
-import { Icon, type IconName } from './icons';
+import { Favicon } from '../components/Favicon';
+import { Icon, type IconName } from '../components/icons';
 import './new-tab-palette.css';
 
 const commands: { id: PaletteCommand; title: string; icon: IconName }[] = [

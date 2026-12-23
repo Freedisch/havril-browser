@@ -1,10 +1,10 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { App } from './App';
-import './tokens.css';
-import './styles.css';
-import { NewTabPalette } from './NewTabPalette';
-import { PeekSidebar } from './PeekSidebar';
+import { App } from './shell/App';
+import './styles/tokens.css';
+import './styles/styles.css';
+import { NewTabPalette } from './palette/NewTabPalette';
+import { PeekSidebar } from './sidebar/PeekSidebar';
 
 const views: Record<string, () => React.JSX.Element | null> = { '#new-tab': NewTabPalette, '#sidebar': PeekSidebar };
 const View = views[location.hash] ?? App;

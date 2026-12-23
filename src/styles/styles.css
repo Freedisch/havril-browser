@@ -19,7 +19,7 @@ h2, p { margin: 0; }
 :is(button, input, [role=button]):focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 
 .app-shell {
-  /* Keep the toolbar accessible at high zoom in narrow windows. electron/layout.ts repeats this for the peeking sidebar. */
+  /* Keep the toolbar accessible at high zoom in narrow windows. shared/layout.ts repeats this for the peeking sidebar. */
   --sidebar-width: min(var(--sidebar-base) * var(--sidebar-zoom), 100vw - 520px);
   --hover: color-mix(in srgb, var(--ink) 9%, transparent);
   --press: color-mix(in srgb, var(--ink) 16%, transparent);

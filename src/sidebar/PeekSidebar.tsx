@@ -2,18 +2,15 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { PEEK_SLIDE_DURATION } from '@shared/sidebar-peek';
 import { spaceVariables } from '@shared/space-look';
 import { defaultTheme } from '@shared/space-theme';
-import { initialState } from './App';
-import { Sidebar, useSidebarUi } from './Sidebar';
+import { useBrowserState } from '../state';
+import { useSidebarUi } from './hooks';
+import { Sidebar } from './Sidebar';
 
 /** The hidden sidebar's stand-in: its own view above the web pages, which slides over them without moving them. */
 export function PeekSidebar() {
-  const [state, setState] = useState(initialState);
+  const state = useBrowserState();
   const [peek, setPeek] = useState({ open: false, slide: true });
   const [ui, updateUi] = useSidebarUi();
-  useEffect(() => {
-    void window.northstar.getState().then(setState);
-    return window.northstar.onState(setState);
-  }, []);
   useEffect(() => {
     let frame = 0;
     const stop = window.northstar.onSidebarPeek((open, slide) => {

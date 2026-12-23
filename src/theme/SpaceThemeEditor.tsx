@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { Glyph } from '@shared/space-look';
 import type { SpaceTheme } from '@shared/space-theme';
-import { BlockField, GlyphMark } from './Blocks';
-import { Icon } from './icons';
+import { BlockField, GlyphMark } from '../components/Blocks';
+import { Icon } from '../components/icons';
 
 const palettes = [
   ['Signal', '#ff4a1c', '#ffc233'],

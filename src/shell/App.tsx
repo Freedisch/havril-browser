@@ -3,61 +3,16 @@ import { PAGE_RADIUS, SIDEBAR_WIDTH } from '@shared/layout';
 import type { SidebarRequest } from '@shared/sidebar-peek';
 import { spaceVariables } from '@shared/space-look';
 import { defaultTheme, type SpaceTheme } from '@shared/space-theme';
-import { BlockField, Loader } from './Blocks';
-import { Icon } from './icons';
-import { Sidebar, useGlyphs, useSidebarUi } from './Sidebar';
-import { SpaceThemeEditor } from './SpaceThemeEditor';
-import type { BrowserState } from '@shared/types';
-
-export const initialState: BrowserState = { spaces: [], tabs: [], archivedTabs: [], folders: [], history: [], downloads: [], activeSpaceId: '', canGoBack: false, canGoForward: false, loading: false, zoomFactor: 1, miniPlayerEnabled: true };
-
-interface NameRequest {
-  title: string;
-  initialName?: string;
-  submit(name: string): Promise<void>;
-}
-
-function NameDialog({ request, onClose }: { request: NameRequest; onClose(): void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const [name, setName] = useState(request.initialName ?? '');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  useLayoutEffect(() => {
-    dialog.current?.showModal();
-    input.current?.select();
-  }, []);
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (saving || !name.trim()) return;
-    setSaving(true);
-    try {
-      await request.submit(name.trim());
-      onClose();
-    } catch {
-      setError('Couldn’t save the name. Try again.');
-      setSaving(false);
-    }
-  };
-
-  return <dialog ref={dialog} className="name-dialog" aria-labelledby="name-title"
-    onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
-    <form onSubmit={submit}>
-      <label id="name-title" htmlFor="item-name">{request.title}</label>
-      <input id="item-name" ref={input} value={name} onChange={(event) => setName(event.target.value)} />
-      {error && <span role="alert">{error}</span>}
-      <div>
-        <button type="button" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="submit" disabled={saving || !name.trim()}>{request.initialName ? 'Save' : 'Create'}</button>
-      </div>
-    </form>
-  </dialog>;
-}
+import { BlockField, Loader } from '../components/Blocks';
+import { Icon } from '../components/icons';
+import { useGlyphs, useSidebarUi } from '../sidebar/hooks';
+import { Sidebar } from '../sidebar/Sidebar';
+import { SpaceThemeEditor } from '../theme/SpaceThemeEditor';
+import { useBrowserState } from '../state';
+import { NameDialog, type NameRequest } from './NameDialog';
 
 export function App() {
-  const [state, setState] = useState(initialState);
+  const state = useBrowserState();
   const [nameRequest, setNameRequest] = useState<NameRequest | null>(null);
   const [themeEdit, setThemeEdit] = useState<{ id: string; draft: SpaceTheme } | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -87,10 +42,6 @@ export function App() {
   const downloading = state.downloads.some((download) => download.state === 'progressing');
   const splitCandidate = spaceTabs.find((tab) => tab.id !== state.activeTabId);
 
-  useEffect(() => {
-    window.northstar.getState().then(setState);
-    return window.northstar.onState(setState);
-  }, []);
   useEffect(() => { window.northstar.setSidebarCollapsed(!sidebarOpen); }, [sidebarOpen]);
   const permissionId = state.permissionRequest?.id;
   useEffect(() => {
