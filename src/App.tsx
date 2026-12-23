@@ -256,9 +256,9 @@ export function App() {
     ? themeEdit.draft : currentSpace?.theme ?? defaultTheme(currentSpace?.color ?? '#9b8afb');
   const themeStyle = useMemo(() => ({
     ...spaceVariables(theme),
-    '--sidebar-zoom': 1,
+    '--sidebar-zoom': state.zoomFactor,
     '--page-radius': `${PAGE_RADIUS}px`
-  }) as React.CSSProperties, [theme.color, theme.blend, theme.intensity]);
+  }) as React.CSSProperties, [theme.color, theme.blend, theme.intensity, state.zoomFactor]);
   const spaceIds = state.spaces.map((space) => space.id).join(' ');
   const glyphs = useMemo(() => spaceGlyphs(spaceIds.split(' ')), [spaceIds]);
   const activeTab = state.tabs.find((tab) => tab.id === (state.focusedTabId ?? state.activeTabId));
@@ -502,7 +502,7 @@ export function App() {
         {!sidebarOpen && downloading && <button className="icon-button busy" title="Downloads" onClick={() => toggleSidebarPanel('downloads')}><Icon name="download" size={18} /></button>}
         {state.zoomFactor !== 1 && <div className="zoom-controls">
           <button disabled={state.zoomFactor <= 0.5} title="Zoom out" onClick={() => window.northstar.setZoom('out')}><Icon name="minus" /></button>
-          <button title="Reset zoom" onClick={() => window.northstar.setZoom('reset')}>{Math.round(state.zoomFactor * 100)}%</button>
+          <button title="Reset zoom for all pages and the sidebar" onClick={() => window.northstar.setZoom('reset')}>{Math.round(state.zoomFactor * 100)}%</button>
           <button disabled={state.zoomFactor >= 2} title="Zoom in" onClick={() => window.northstar.setZoom('in')}><Icon name="plus" /></button>
         </div>}
         <button className={`icon-button ${findOpen ? 'selected' : ''}`} title="Find in page" onClick={() => { setFindOpen(true); requestAnimationFrame(() => findRef.current?.select()); }}><Icon name="search" size={18} /></button>

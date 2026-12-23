@@ -40,6 +40,7 @@ let contentBounds = { x: 292, y: 52, width: 900, height: 700 };
 let overlayOpen = false;
 let paletteView: WebContentsView;
 let paletteOpen = false;
+let pageZoom = 1;
 let captureNavigationRequest = '';
 const views = new Map<string, WebContentsView>();
 const configuredPartitions = new Set<string>();
@@ -108,7 +109,7 @@ function browserState(): BrowserState {
     canGoBack: contents?.navigationHistory.canGoBack() ?? false,
     canGoForward: contents?.navigationHistory.canGoForward() ?? false,
     loading: contents?.isLoading() ?? false,
-    zoomFactor: contents?.getZoomFactor() ?? 1,
+    zoomFactor: pageZoom,
     miniPlayerEnabled, miniPlayerTabId
   };
 }
@@ -387,6 +388,14 @@ function focusAddressBar(address: string) {
   window.webContents.send('browser:focus-command-bar', address);
 }
 
+function changePageZoom(direction: 'in' | 'out' | 'reset') {
+  const change = direction === 'in' ? 0.1 : -0.1;
+  pageZoom = direction === 'reset' ? 1 : Math.min(2, Math.max(0.5, Math.round((pageZoom + change) * 10) / 10));
+  database.setPreference('pageZoom', String(pageZoom));
+  for (const view of views.values()) view.webContents.setZoomFactor(pageZoom);
+  publishState();
+}
+
 function activeTheme() {
   const space = database.listSpaces().find(candidate => candidate.id === activeSpaceId);
   return space?.theme ?? defaultTheme(space?.color ?? '#9b8afb');
@@ -405,8 +414,14 @@ function paintWindow() {
 
 function handleShortcut(event: Electron.Event, input: Electron.Input, sourceTabId = focusedTabId) {
   const primary = process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta;
-  if (!primary || input.shift || input.alt || input.type !== 'keyDown') return;
+  if (!primary || input.alt || input.type !== 'keyDown') return;
   const key = input.key.toLowerCase();
+  if (['=', '+', '-', '0'].includes(key)) {
+    event.preventDefault();
+    changePageZoom(key === '0' ? 'reset' : key === '-' ? 'out' : 'in');
+    return;
+  }
+  if (input.shift) return;
   if (sourceTabId) focusedTabId = sourceTabId;
   if (paletteOpen && key === 'w') { event.preventDefault(); dismissPalette(); return; }
   if (paletteOpen && (key === 'l' || key === 'f')) dismissPalette();
@@ -425,6 +440,7 @@ function spacePartition(id: string) { return `persist:northstar-space-${id}`; }
 function createView(tab: BrowserTab) {
   const partition = spacePartition(tab.spaceId);
   const view = new WebContentsView({ webPreferences: { partition, preload: join(__dirname, 'page-preload.js'), sandbox: true, contextIsolation: true } });
+  view.webContents.setZoomFactor(pageZoom);
   const url = tab.url && !legacyNewTabs.has(tab.url) ? tab.url : NEW_TAB_URL;
   const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#ffffff');
   setPageBackground(url);
@@ -435,7 +451,9 @@ function createView(tab: BrowserTab) {
   view.webContents.on('before-input-event', (event, input) => handleShortcut(event, input, tab.id));
   view.webContents.on('focus', () => { focusedTabId = tab.id; findResult = undefined; publishState(); });
   view.webContents.on('page-title-updated', (event) => { event.preventDefault(); updateTabFromView(tab, view); });
+  view.webContents.on('zoom-changed', (_event, direction) => changePageZoom(direction));
   view.webContents.on('did-navigate', (_event, target) => {
+    view.webContents.setZoomFactor(pageZoom);
     setPageBackground(target);
     clearMiniPlayerStateForTab(tab.id);
     recordVisit(tab, view);
@@ -769,14 +787,7 @@ function installIPC() {
     findResult = undefined;
     publishState();
   });
-  ipcMain.handle('browser:set-zoom', (_event, direction: 'in' | 'out' | 'reset') => {
-    const view = focusedView();
-    if (!view) return;
-    const current = view.webContents.getZoomFactor();
-    const next = direction === 'reset' ? 1 : Math.min(2, Math.max(0.5, current + (direction === 'in' ? 0.1 : -0.1)));
-    view.webContents.setZoomFactor(Number(next.toFixed(2)));
-    publishState();
-  });
+  ipcMain.handle('browser:set-zoom', (_event, direction: 'in' | 'out' | 'reset') => changePageZoom(direction));
   ipcMain.handle('browser:toggle-mini-player', () => {
     miniPlayerEnabled = !miniPlayerEnabled;
     database.setPreference(MINI_PLAYER_ENABLED_PREFERENCE, String(miniPlayerEnabled));
@@ -1039,10 +1050,21 @@ async function createWindow() {
         if (!organizationCheck.moved || !organizationCheck.favorited || !organizationCheck.restored) throw new Error('Organization runtime check failed');
         const dailyBrowserCheck = await window.webContents.executeJavaScript(`(async () => {
           const initial = await window.northstar.getState();
-          await window.northstar.setZoom('in');
-          const zoomed = (await window.northstar.getState()).zoomFactor > initial.zoomFactor;
+          const checkZoom = async (direction, expected) => {
+            await window.northstar.setZoom(direction);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
+            const icon = document.querySelector('.sidebar-header .icon-button svg').getBoundingClientRect();
+            const page = document.querySelector('.web-content').getBoundingClientRect();
+            return (await window.northstar.getState()).zoomFactor === expected
+              && Math.abs(icon.width - 18 * expected) < 1
+              && Math.abs(sidebar.width - 292 * expected) < 1
+              && Math.abs(sidebar.height - innerHeight) < 1
+              && Math.abs(page.left - sidebar.right - 8) < 1;
+          };
           await window.northstar.setZoom('reset');
-          const reset = (await window.northstar.getState()).zoomFactor === 1;
+          const zoomed = await checkZoom('out', 0.9) && await checkZoom('reset', 1) && await checkZoom('in', 1.1);
+          const reset = await checkZoom('reset', 1);
           await window.northstar.findInPage('Havril');
           await new Promise((resolve) => setTimeout(resolve, 100));
           const findMatches = (await window.northstar.getState()).findResult?.matches ?? 0;
@@ -1118,6 +1140,8 @@ app.whenReady().then(async () => {
   for (const id of database.pendingSpaceCleanup()) {
     void clearDeletedSpaceData(id).catch((error) => console.error('Space data cleanup failed', error));
   }
+  const savedZoom = Number(database.getPreference('pageZoom'));
+  pageZoom = savedZoom >= 0.5 && savedZoom <= 2 ? savedZoom : 1;
   miniPlayerEnabled = parseMiniPlayerEnabled(database.getPreference(MINI_PLAYER_ENABLED_PREFERENCE));
   installIPC();
   nativeTheme.on('updated', paintWindow);
