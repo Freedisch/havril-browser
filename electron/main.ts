@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, WebContentsView, type WebFrameMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell, WebContentsView, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
@@ -15,8 +15,9 @@ import {
   type VideoCandidateMetrics
 } from './mini-player';
 import { LEGACY_GLASS_TAB_URL, LEGACY_ROUNDED_TAB_URL } from './legacy-new-tab';
-import { PAGE_RADIUS, SPLIT_GAP } from './layout';
+import { PAGE_RADIUS, sidebarWidth, SPLIT_GAP, TOOLBAR_BOTTOM } from './layout';
 import { NEW_TAB_URL } from './new-tab';
+import { PEEK_CLOSE_DELAY, PEEK_OPEN_DELAY, PEEK_SLIDE_DURATION, pointerHoldsSidebar, type SidebarRequest, type SidebarUi } from './sidebar-peek';
 import { spaceColors } from './space-look';
 import { defaultTheme } from './space-theme';
 import { paletteTabs, type PaletteAction, type PaletteData } from './tab-palette';
@@ -38,6 +39,11 @@ let activeView: WebContentsView | undefined;
 let splitView: WebContentsView | undefined;
 let contentBounds = { x: 292, y: 52, width: 900, height: 700 };
 let overlayOpen = false;
+let sidebarCollapsed = false;
+let sidebarPeeking = false;
+let sidebarPeekTimer: NodeJS.Timeout | undefined;
+let sidebarSlideTimer: NodeJS.Timeout | undefined;
+let sidebarView: WebContentsView;
 let paletteView: WebContentsView;
 let paletteOpen = false;
 let pageZoom = 1;
@@ -95,6 +101,64 @@ function layoutViews() {
   splitView.setBorderRadius(PAGE_RADIUS);
 }
 
+function layoutSidebarPeek() {
+  const [width, height] = window.getContentSize();
+  sidebarView.setBounds({ x: 0, y: TOOLBAR_BOTTOM, width: sidebarWidth(width, pageZoom), height: Math.max(1, height - TOOLBAR_BOTTOM) });
+}
+
+function openSidebarPeek() {
+  sidebarPeeking = true;
+  clearTimeout(sidebarSlideTimer);
+  layoutSidebarPeek();
+  window.contentView.addChildView(sidebarView);
+  sidebarView.webContents.send('browser:sidebar-peek', true, true);
+}
+
+/** The sidebar slides away unless something is about to take its place. */
+function closeSidebarPeek(slide = true) {
+  clearInterval(sidebarPeekTimer);
+  sidebarPeekTimer = undefined;
+  if (!sidebarPeeking) return;
+  sidebarPeeking = false;
+  if (window.isDestroyed()) return;
+  if (sidebarView.webContents.isFocused()) focusedView()?.webContents.focus();
+  sidebarView.webContents.send('browser:sidebar-peek', false, slide);
+  // Leave time to draw the sidebar gone. Otherwise its last picture flashes when it next opens.
+  sidebarSlideTimer = setTimeout(() => {
+    if (!window.isDestroyed()) window.contentView.removeChildView(sidebarView);
+  }, (slide ? PEEK_SLIDE_DURATION : 0) + 50);
+}
+
+/** A page that was just added covers the peeking sidebar. */
+function raiseSidebarPeek() {
+  if (sidebarPeeking) window.contentView.addChildView(sidebarView);
+}
+
+function pointerAtSidebar() {
+  return window.isFocused() && pointerHoldsSidebar(screen.getCursorScreenPoint(), window.getContentBounds(), sidebarView.getBounds().width, sidebarPeeking);
+}
+
+// Pages are native views that take the pointer from the shell, so both report it here. Once it is at the edge, follow
+// it on screen: it can leave the window, or cross between views, without another event.
+function watchSidebarEdge(_event: Electron.Event, mouse: Electron.MouseInputEvent) {
+  if (!sidebarCollapsed || overlayOpen || sidebarPeekTimer || (mouse.type !== 'mouseMove' && mouse.type !== 'mouseLeave')) return;
+  // A move with a button down is a drag, such as selecting text. Electron reports "none" otherwise, which its types omit.
+  if (['left', 'middle', 'right'].includes(mouse.button ?? '') || !pointerAtSidebar()) return;
+  let changingSince: number | undefined = Date.now();
+  sidebarPeekTimer = setInterval(() => {
+    if (pointerAtSidebar() === sidebarPeeking) {
+      changingSince = undefined;
+      if (!sidebarPeeking) closeSidebarPeek();
+      return;
+    }
+    changingSince ??= Date.now();
+    if (Date.now() - changingSince < (sidebarPeeking ? PEEK_CLOSE_DELAY : PEEK_OPEN_DELAY)) return;
+    changingSince = undefined;
+    if (sidebarPeeking) closeSidebarPeek();
+    else openSidebarPeek();
+  }, 40);
+}
+
 function setPageViewsVisible(visible: boolean) {
   activeView?.setVisible(visible);
   splitView?.setVisible(visible);
@@ -115,7 +179,10 @@ function browserState(): BrowserState {
 }
 
 function publishState() {
-  if (!window?.isDestroyed()) window.webContents.send('browser:state', browserState());
+  if (window?.isDestroyed()) return;
+  const state = browserState();
+  window.webContents.send('browser:state', state);
+  sidebarView.webContents.send('browser:state', state);
 }
 
 function tabIdForWebContentsId(webContentsId: number) {
@@ -318,20 +385,21 @@ function configurePartition(partition: string) {
   });
 }
 
-// Native page views sit above the shell DOM. Keep a transparent, trusted renderer
-// ready to receive typing and cover both panes without hiding or reloading them.
-function preparePalette() {
-  paletteView = new WebContentsView({ webPreferences: {
+// Native page views sit above the shell DOM. The new-tab palette and the peeking sidebar are transparent, trusted
+// renderers kept ready to cover them without moving, hiding or reloading them.
+function prepareOverlay(name: 'new-tab' | 'sidebar') {
+  const view = new WebContentsView({ webPreferences: {
     preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false
   } });
-  paletteView.setBackgroundColor('#00000000');
-  const contents = paletteView.webContents;
+  view.setBackgroundColor('#00000000');
+  const contents = view.webContents;
   contents.on('before-input-event', handleShortcut);
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', event => event.preventDefault());
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  return devUrl ? contents.loadURL(devUrl + '/#new-tab')
-    : contents.loadFile(join(__dirname, '../dist-renderer/index.html'), { hash: 'new-tab' });
+  const ready = devUrl ? contents.loadURL(`${devUrl}/#${name}`)
+    : contents.loadFile(join(__dirname, '../dist-renderer/index.html'), { hash: name });
+  return { view, ready };
 }
 
 function sendPaletteData() {
@@ -393,6 +461,7 @@ function changePageZoom(direction: 'in' | 'out' | 'reset') {
   pageZoom = direction === 'reset' ? 1 : Math.min(2, Math.max(0.5, Math.round((pageZoom + change) * 10) / 10));
   database.setPreference('pageZoom', String(pageZoom));
   for (const view of views.values()) view.webContents.setZoomFactor(pageZoom);
+  if (sidebarPeeking) layoutSidebarPeek();
   publishState();
 }
 
@@ -449,6 +518,7 @@ function createView(tab: BrowserTab) {
     return { action: 'deny' };
   });
   view.webContents.on('before-input-event', (event, input) => handleShortcut(event, input, tab.id));
+  view.webContents.on('before-mouse-event', watchSidebarEdge);
   view.webContents.on('focus', () => { focusedTabId = tab.id; findResult = undefined; publishState(); });
   view.webContents.on('page-title-updated', (event) => { event.preventDefault(); updateTabFromView(tab, view); });
   view.webContents.on('zoom-changed', (_event, direction) => changePageZoom(direction));
@@ -511,6 +581,7 @@ function showTab(tabId: string) {
   findResult = undefined;
   activeView = views.get(tab.id) ?? createView(tab);
   window.contentView.addChildView(activeView);
+  raiseSidebarPeek();
   void exitAutomaticMiniPlayer(tab.id);
   activeView.setVisible(!overlayOpen);
   layoutViews();
@@ -527,6 +598,7 @@ function openSplit(tabId: string) {
   database.setPreference('splitTabId', tab.id);
   splitView = views.get(tab.id) ?? createView(tab);
   window.contentView.addChildView(splitView);
+  raiseSidebarPeek();
   splitView.setVisible(!overlayOpen);
   layoutViews();
   splitView.webContents.focus();
@@ -714,7 +786,7 @@ function installIPC() {
   ipcMain.handle('browser:open-split', (_event, id: string) => openSplit(id));
   ipcMain.handle('browser:close-split', () => closeSplit());
   ipcMain.on('browser:space-actions', (event, id: string) => {
-    if (window.isDestroyed() || event.sender !== window.webContents) return;
+    if (window.isDestroyed() || (event.sender !== window.webContents && event.sender !== sidebarView.webContents)) return;
     const space = database.listSpaces().find((candidate) => candidate.id === id);
     if (!space) return;
     Menu.buildFromTemplate([{ label: 'Edit Space Theme…', click: () => {
@@ -810,10 +882,20 @@ function installIPC() {
     contentBounds = { x: Math.max(0, Math.round(next.x)), y: Math.max(0, Math.round(next.y)), width: Math.max(1, Math.round(next.width)), height: Math.max(1, Math.round(next.height)) };
     layoutViews();
   });
+  ipcMain.on('browser:set-sidebar-collapsed', (_event, collapsed: boolean) => {
+    sidebarCollapsed = Boolean(collapsed);
+    if (!sidebarCollapsed) closeSidebarPeek(false);
+  });
+  ipcMain.on('browser:sidebar-ui', (event, ui: SidebarUi) => {
+    const other = event.sender === sidebarView.webContents ? window.webContents : sidebarView.webContents;
+    other.send('browser:sidebar-ui', ui);
+  });
+  ipcMain.on('browser:sidebar-request', (_event, request: SidebarRequest) => window.webContents.send('browser:sidebar-request', request));
   ipcMain.on('browser:focus-page', () => { if (!overlayOpen) focusedView()?.webContents.focus(); });
   ipcMain.on('browser:set-overlay-open', (_event, open: boolean) => {
     overlayOpen = Boolean(open);
     setPageViewsVisible(!overlayOpen);
+    if (overlayOpen) closeSidebarPeek();
     if (overlayOpen) window.webContents.focus();
     else focusedView()?.webContents.focus();
   });
@@ -830,7 +912,10 @@ async function createWindow() {
   window.webContents.on('render-process-gone', (_event, details) => console.error('Renderer exited', details));
   window.webContents.on('console-message', (details) => console.log(`[renderer:${details.level}] ${details.message}`));
   window.once('ready-to-show', () => { window.show(); window.focus(); app.focus({ steal: true }); });
-  const paletteReady = preparePalette();
+  const palette = prepareOverlay('new-tab');
+  paletteView = palette.view;
+  const sidebar = prepareOverlay('sidebar');
+  sidebarView = sidebar.view;
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) await window.loadURL(devUrl); else await window.loadFile(join(__dirname, '../dist-renderer/index.html'));
   window.show();
@@ -839,6 +924,7 @@ async function createWindow() {
   app.focus({ steal: true });
   window.on('resize', () => {
     if (paletteOpen) layoutPalette();
+    if (sidebarPeeking) layoutSidebarPeek();
     publishState();
   });
   window.on('blur', () => {
@@ -855,6 +941,10 @@ async function createWindow() {
     if (automaticMiniPlayerTabId === activeTabId || automaticMiniPlayerTabId === splitTabId) void exitAutomaticMiniPlayer(automaticMiniPlayerTabId);
   });
   window.on('closed', () => {
+    clearInterval(sidebarPeekTimer);
+    clearTimeout(sidebarSlideTimer);
+    sidebarPeekTimer = undefined;
+    sidebarPeeking = false;
     if (windowBlurTimer) clearTimeout(windowBlurTimer);
     windowBlurTimer = undefined;
     pendingPermission?.callback(false);
@@ -864,7 +954,7 @@ async function createWindow() {
     findResult = undefined;
     overlayOpen = false;
     paletteOpen = false;
-    if (!paletteView.webContents.isDestroyed()) paletteView.webContents.close();
+    for (const { webContents } of [paletteView, sidebarView]) if (!webContents.isDestroyed()) webContents.close();
     for (const [tabId, view] of views) {
       clearMiniPlayerStateForTab(tabId);
       if (!view.webContents.isDestroyed()) view.webContents.close();
@@ -872,7 +962,8 @@ async function createWindow() {
     views.clear();
   });
   window.webContents.on('before-input-event', handleShortcut);
-  await paletteReady;
+  window.webContents.on('before-mouse-event', watchSidebarEdge);
+  await Promise.all([palette.ready, sidebar.ready]);
   const rememberedSpace = database.getPreference('activeSpaceId');
   activeSpaceId = database.listSpaces().some((space) => space.id === rememberedSpace) ? rememberedSpace! : database.listSpaces()[0].id;
   applySpaceAppearance();

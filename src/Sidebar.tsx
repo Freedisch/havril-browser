@@ -1,4 +1,5 @@
-import { DragEvent, useCallback, useMemo, useRef, useState } from 'react';
+import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { SidebarRequest, SidebarUi } from '../electron/sidebar-peek';
 import { spaceGlyphs, spaceVariables } from '../electron/space-look';
 import { defaultTheme } from '../electron/space-theme';
 import { GlyphMark } from './Blocks';
@@ -9,20 +10,6 @@ import { useSidebarMotion } from './motion';
 import type { BrowserState, BrowserTab, Folder, Space } from './types';
 
 const TAB_DRAG_TYPE = 'application/x-northstar-tab';
-
-export interface SidebarUi {
-  mode: 'tabs' | 'history' | 'downloads' | 'archive';
-  pinnedOpen: boolean;
-  favoritesOpen: boolean;
-  openFolders: Record<string, boolean>;
-}
-
-interface NamedFolder { id: string; name: string }
-/** Something the shell must ask a name for. */
-export type SidebarRequest =
-  | { kind: 'new-space' }
-  | { kind: 'new-folder'; parent?: NamedFolder }
-  | { kind: 'rename-folder'; folder: NamedFolder };
 
 function formatWhen(timestamp: number) {
   const date = new Date(timestamp);
@@ -198,13 +185,15 @@ function SectionToggle({ label, controls, open, onToggle }: { label: string; con
   </button>;
 }
 
-/** What is open in the sidebar. */
+/** What is open in the sidebar. The shell's sidebar and the one that slides over pages keep each other up to date. */
 export function useSidebarUi() {
   const [ui, setUi] = useState<SidebarUi>({ mode: 'tabs', pinnedOpen: false, favoritesOpen: false, openFolders: {} });
   const latest = useRef(ui);
+  useEffect(() => window.northstar.onSidebarUi((next) => { latest.current = next; setUi(next); }), []);
   const updateUi = useCallback((change: Partial<SidebarUi>) => {
     latest.current = { ...latest.current, ...change, openFolders: { ...latest.current.openFolders, ...change.openFolders } };
     setUi(latest.current);
+    window.northstar.syncSidebarUi(latest.current);
   }, []);
   return [ui, updateUi] as const;
 }

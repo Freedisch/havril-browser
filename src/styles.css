@@ -19,8 +19,8 @@ h2, p { margin: 0; }
 :is(button, input, [role=button]):focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 
 .app-shell {
-  /* Keep the toolbar accessible at high zoom in narrow windows. */
-  --sidebar-width: min(292px * var(--sidebar-zoom), 100vw - 520px);
+  /* Keep the toolbar accessible at high zoom in narrow windows. electron/layout.ts repeats this for the peeking sidebar. */
+  --sidebar-width: min(var(--sidebar-base) * var(--sidebar-zoom), 100vw - 520px);
   --hover: color-mix(in srgb, var(--ink) 9%, transparent);
   --press: color-mix(in srgb, var(--ink) 16%, transparent);
   --line: color-mix(in srgb, var(--ink) 18%, transparent);
@@ -62,6 +62,15 @@ kbd { flex: none; padding: 1px 5px; border-radius: var(--radius); color: var(--m
 .app-shell:has(> .sidebar[hidden]) { --sidebar-width: 0px; grid-template-columns: minmax(0, 1fr); }
 /* Leave room for the native window controls when the toolbar reaches the left edge. */
 .sidebar[hidden] + .browser-area .toolbar { padding-left: 80px; }
+/* The hidden sidebar slides over the page in a transparent view of its own, under the toolbar. */
+.peek-shell { display: block; overflow: hidden; background: transparent; }
+.peek-shell > .sidebar { padding-top: 0; border-right: calc(var(--edge) / var(--sidebar-zoom)) solid var(--ink); background: var(--frame); transform: translateX(-100%); transition: transform var(--peek-duration) cubic-bezier(.2, .8, .2, 1); }
+.peek-shell[data-peeking] > .sidebar { transform: none; }
+.peek-shell[data-instant] > .sidebar { transition: none; }
+.peek-shell .drag-strip { display: none; }
+.drag-strip { display: none; }
+.app-shell[data-sidebar=peek] .web-content { transform: translateX(var(--sidebar-width)); }
+@keyframes peek { from { opacity: 0; transform: translateX(-16px); } }
 .drag-strip { position: absolute; inset: 0 0 auto; height: calc(42px / var(--sidebar-zoom)); -webkit-app-region: drag; }
 .sidebar-header { display: flex; align-items: center; gap: 4px; height: 44px; flex: none; margin-bottom: 6px; }
 .space-name { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; height: 40px; padding: 0 8px; text-align: left; font-size: var(--text-lg); font-weight: 750; font-stretch: 112%; letter-spacing: -.015em; }

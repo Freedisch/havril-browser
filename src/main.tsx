@@ -4,5 +4,9 @@ import { App } from './App';
 import './tokens.css';
 import './styles.css';
 import { NewTabPalette } from './NewTabPalette';
+import { PeekSidebar } from './PeekSidebar';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode>{location.hash === '#new-tab' ? <NewTabPalette /> : <App />}</React.StrictMode>);
+const views: Record<string, () => React.JSX.Element | null> = { '#new-tab': NewTabPalette, '#sidebar': PeekSidebar };
+const View = views[location.hash] ?? App;
+
+ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><View /></React.StrictMode>);

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { PaletteAction, PaletteCommand, PaletteData } from './tab-palette';
+import type { SidebarRequest, SidebarUi } from './sidebar-peek';
 import type { SpaceTheme } from './space-theme';
 import type { BrowserState, Space } from './types';
 
@@ -51,6 +52,24 @@ const api = {
   respondPermission: (id: string, allow: boolean) => ipcRenderer.invoke('browser:respond-permission', id, allow),
   revealDownload: (path: string) => ipcRenderer.invoke('browser:reveal-download', path),
   setContentBounds: (bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.send('browser:set-content-bounds', bounds),
+  setSidebarCollapsed: (collapsed: boolean) => ipcRenderer.send('browser:set-sidebar-collapsed', collapsed),
+  onSidebarPeek: (callback: (peeking: boolean, slide: boolean) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, peeking: boolean, slide: boolean) => callback(peeking, slide);
+    ipcRenderer.on('browser:sidebar-peek', handler);
+    return () => ipcRenderer.removeListener('browser:sidebar-peek', handler);
+  },
+  syncSidebarUi: (ui: SidebarUi) => ipcRenderer.send('browser:sidebar-ui', ui),
+  onSidebarUi: (callback: (ui: SidebarUi) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, ui: SidebarUi) => callback(ui);
+    ipcRenderer.on('browser:sidebar-ui', handler);
+    return () => ipcRenderer.removeListener('browser:sidebar-ui', handler);
+  },
+  sendSidebarRequest: (request: SidebarRequest) => ipcRenderer.send('browser:sidebar-request', request),
+  onSidebarRequest: (callback: (request: SidebarRequest) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, request: SidebarRequest) => callback(request);
+    ipcRenderer.on('browser:sidebar-request', handler);
+    return () => ipcRenderer.removeListener('browser:sidebar-request', handler);
+  },
   focusPage: () => ipcRenderer.send('browser:focus-page'),
   setOverlayOpen: (open: boolean) => ipcRenderer.send('browser:set-overlay-open', open),
   onState: (callback: (state: BrowserState) => void) => {

@@ -1,4 +1,5 @@
 import type { PaletteAction, PaletteCommand, PaletteData } from '../electron/tab-palette';
+import type { SidebarRequest, SidebarUi } from '../electron/sidebar-peek';
 import type { Space } from '../electron/types';
 import type { SpaceTheme } from '../electron/space-theme';
 export type { Space };
@@ -37,6 +38,12 @@ export interface NorthstarAPI {
   importArc(): Promise<{ canceled: boolean; spaces: number; folders: number; tabs: number }>;
   goBack(): Promise<void>; goForward(): Promise<void>; reload(): Promise<void>;
   setContentBounds(bounds: { x: number; y: number; width: number; height: number }): void;
+  setSidebarCollapsed(collapsed: boolean): void;
+  onSidebarPeek(callback: (peeking: boolean, slide: boolean) => void): () => void;
+  syncSidebarUi(ui: SidebarUi): void;
+  onSidebarUi(callback: (ui: SidebarUi) => void): () => void;
+  sendSidebarRequest(request: SidebarRequest): void;
+  onSidebarRequest(callback: (request: SidebarRequest) => void): () => void;
   focusPage(): void;
   setOverlayOpen(open: boolean): void;
   onState(callback: (state: BrowserState) => void): () => void; onFocusCommandBar(callback: (address: string) => void): () => void;

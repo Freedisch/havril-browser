@@ -1,14 +1,15 @@
 import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PAGE_RADIUS } from '../electron/layout';
+import { PAGE_RADIUS, SIDEBAR_WIDTH } from '../electron/layout';
+import type { SidebarRequest } from '../electron/sidebar-peek';
 import { spaceVariables } from '../electron/space-look';
 import { defaultTheme, type SpaceTheme } from '../electron/space-theme';
 import { BlockField, Loader } from './Blocks';
 import { Icon } from './icons';
-import { Sidebar, useGlyphs, useSidebarUi, type SidebarRequest } from './Sidebar';
+import { Sidebar, useGlyphs, useSidebarUi } from './Sidebar';
 import { SpaceThemeEditor } from './SpaceThemeEditor';
 import type { BrowserState } from './types';
 
-const initialState: BrowserState = { spaces: [], tabs: [], archivedTabs: [], folders: [], history: [], downloads: [], activeSpaceId: '', canGoBack: false, canGoForward: false, loading: false, zoomFactor: 1, miniPlayerEnabled: true };
+export const initialState: BrowserState = { spaces: [], tabs: [], archivedTabs: [], folders: [], history: [], downloads: [], activeSpaceId: '', canGoBack: false, canGoForward: false, loading: false, zoomFactor: 1, miniPlayerEnabled: true };
 
 interface NameRequest {
   title: string;
@@ -76,6 +77,7 @@ export function App() {
   const themeStyle = useMemo(() => ({
     ...spaceVariables(theme),
     '--sidebar-zoom': state.zoomFactor,
+    '--sidebar-base': `${SIDEBAR_WIDTH}px`,
     '--page-radius': `${PAGE_RADIUS}px`
   }) as React.CSSProperties, [theme.color, theme.blend, theme.intensity, state.zoomFactor]);
   const glyphs = useGlyphs(state.spaces);
@@ -89,6 +91,7 @@ export function App() {
     window.northstar.getState().then(setState);
     return window.northstar.onState(setState);
   }, []);
+  useEffect(() => { window.northstar.setSidebarCollapsed(!sidebarOpen); }, [sidebarOpen]);
   const permissionId = state.permissionRequest?.id;
   useEffect(() => {
     if (permissionId) setSidebarOpen(true);
@@ -112,6 +115,7 @@ export function App() {
       } });
     }
   };
+  useEffect(() => window.northstar.onSidebarRequest(handleRequest), []);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(''), 5000);
