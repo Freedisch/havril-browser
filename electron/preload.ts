@@ -38,6 +38,7 @@ const api = {
   respondPermission: (id: string, allow: boolean) => ipcRenderer.invoke('browser:respond-permission', id, allow),
   revealDownload: (path: string) => ipcRenderer.invoke('browser:reveal-download', path),
   setContentBounds: (bounds: { x: number; y: number; width: number; height: number }) => ipcRenderer.send('browser:set-content-bounds', bounds),
+  focusPage: () => ipcRenderer.send('browser:focus-page'),
   setOverlayOpen: (open: boolean) => ipcRenderer.send('browser:set-overlay-open', open),
   onState: (callback: (state: BrowserState) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => callback(state);

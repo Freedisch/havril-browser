@@ -11,7 +11,8 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Restoreable tab archive plus folder rename/delete actions
 - Right-click or use a tab’s ellipsis menu for split, favorite, pin, archive, and permanent-close actions
 - Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
-- Command bar (`⌘L`), find in page (`⌘F`), new tab (`⌘T`), navigation, reload, zoom, and session restoration
+- Inline address bar (`⌘L`), find in page (`⌘F`), and new tab (`⌘T`)
+- System appearance by default, with optional per-space Light and Dark overrides
 - Local SQLite storage in the Electron user-data directory
 - Local browsing history and a download manager that saves into the system Downloads folder
 - Visible, one-request-only site permission prompts with deny as an explicit option
@@ -37,6 +38,17 @@ npm run package:mac
 ```
 
 Each successful package installs the signed build at `/Applications/Havril.app`. Launch it from Applications or the Dock. If Havril is already running, quit and reopen it to use the update. The build uses an ad-hoc local signature. Distribution-grade signing and notarization require your own Apple Developer identity.
+
+## Design
+
+Havril's interface is built from the blocks in its icon.
+
+- `electron/space-look.ts` turns a Space's theme into its colors, its mark and the block field on the start page. Tests check that text stays readable for any color, strength and appearance.
+- `src/tokens.css` holds shared sizes, type and motion. `electron/layout.ts` holds the page corner size and split gap, which the native page views need too.
+- `src/icons.tsx` draws every icon on a 9 × 9 grid. To add one, add a drawing.
+- `electron/new-tab.ts` is the start page. Tabs save its address, so when you change it, add the old address to `electron/legacy-new-tab.ts`.
+
+Some motion code comes from Melon, and the typeface is Archivo. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Data ownership
 

@@ -7,7 +7,7 @@ export interface SpaceTheme {
 }
 
 export function defaultTheme(color: string): SpaceTheme {
-  return { color, blend: '#63cecd', intensity: 52, angle: 135, appearance: 'dark' };
+  return { color, blend: '#63cecd', intensity: 52, angle: 135, appearance: 'system' };
 }
 
 export function isSpaceTheme(value: unknown): value is SpaceTheme {

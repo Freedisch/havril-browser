@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, WebContentsView, type WebFrameMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, WebContentsView, type WebFrameMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
@@ -14,14 +14,18 @@ import {
   rankVideoCandidates,
   type VideoCandidateMetrics
 } from './mini-player';
+import { LEGACY_GLASS_TAB_URL, LEGACY_ROUNDED_TAB_URL } from './legacy-new-tab';
+import { PAGE_RADIUS, SPLIT_GAP } from './layout';
 import { NEW_TAB_URL } from './new-tab';
+import { spaceColors } from './space-look';
+import { defaultTheme } from './space-theme';
 import { resolveNavigationInput } from './navigation';
 import type { BrowserState, BrowserTab, DownloadEntry, FindResult, PermissionRequest } from './types';
 
 function legacyNewTabURL(name: string) {
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><title>New Tab</title><meta name="color-scheme" content="dark"><style>body{margin:0;background:#16151b;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100vh}main{text-align:center}h1{font-size:38px;margin:0 0 10px}p{color:#999}</style></head><body><main><h1>${name}</h1><p>Press ⌘L to go somewhere.</p></main></body></html>`);
 }
-const legacyNewTabs = new Set([legacyNewTabURL('Havril'), legacyNewTabURL('Northstar')]);
+const legacyNewTabs = new Set([LEGACY_ROUNDED_TAB_URL, LEGACY_GLASS_TAB_URL, legacyNewTabURL('Havril'), legacyNewTabURL('Northstar')]);
 
 let window: BrowserWindow;
 let database: BrowserDatabase;
@@ -77,15 +81,14 @@ function layoutViews() {
   if (!activeView) return;
   if (!splitView) {
     activeView.setBounds(contentBounds);
-    activeView.setBorderRadius(16);
+    activeView.setBorderRadius(PAGE_RADIUS);
     return;
   }
-  const gap = 5;
-  const leftWidth = Math.floor((contentBounds.width - gap) / 2);
+  const leftWidth = Math.floor((contentBounds.width - SPLIT_GAP) / 2);
   activeView.setBounds({ ...contentBounds, width: leftWidth });
-  splitView.setBounds({ x: contentBounds.x + leftWidth + gap, y: contentBounds.y, width: contentBounds.width - leftWidth - gap, height: contentBounds.height });
-  activeView.setBorderRadius(16);
-  splitView.setBorderRadius(16);
+  splitView.setBounds({ x: contentBounds.x + leftWidth + SPLIT_GAP, y: contentBounds.y, width: contentBounds.width - leftWidth - SPLIT_GAP, height: contentBounds.height });
+  activeView.setBorderRadius(PAGE_RADIUS);
+  splitView.setBorderRadius(PAGE_RADIUS);
 }
 
 function setPageViewsVisible(visible: boolean) {
@@ -312,8 +315,6 @@ function configurePartition(partition: string) {
 }
 
 function focusAddressBar(address: string) {
-  overlayOpen = true;
-  setPageViewsVisible(false);
   window.webContents.focus();
   window.webContents.send('browser:focus-command-bar', address);
 }
@@ -324,8 +325,25 @@ function newTabForInput() {
   return tab;
 }
 
+function activeTheme() {
+  const space = database.listSpaces().find(candidate => candidate.id === activeSpaceId);
+  return space?.theme ?? defaultTheme(space?.color ?? '#9b8afb');
+}
+
+function applySpaceAppearance() {
+  const { appearance } = activeTheme();
+  if (nativeTheme.themeSource !== appearance) nativeTheme.themeSource = appearance;
+  paintWindow();
+}
+
+// The window's own color shows for a moment while it grows, before the shell has drawn there.
+function paintWindow() {
+  if (window && !window.isDestroyed()) window.setBackgroundColor(spaceColors(activeTheme(), nativeTheme.shouldUseDarkColors ? 'dark' : 'light').frame);
+}
+
 function handleShortcut(event: Electron.Event, input: Electron.Input, sourceTabId = focusedTabId) {
-  if (!input.meta || input.shift || input.alt || input.control || input.type !== 'keyDown') return;
+  const primary = process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta;
+  if (!primary || input.shift || input.alt || input.type !== 'keyDown') return;
   const key = input.key.toLowerCase();
   if (sourceTabId) focusedTabId = sourceTabId;
   if (key === 'l') {
@@ -344,7 +362,7 @@ function createView(tab: BrowserTab) {
   const partition = spacePartition(tab.spaceId);
   const view = new WebContentsView({ webPreferences: { partition, preload: join(__dirname, 'page-preload.js'), sandbox: true, contextIsolation: true } });
   const url = tab.url && !legacyNewTabs.has(tab.url) ? tab.url : NEW_TAB_URL;
-  const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#16151b');
+  const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#ffffff');
   setPageBackground(url);
   view.webContents.setWindowOpenHandler(({ url }) => {
     void createTab(url);
@@ -400,7 +418,10 @@ function showTab(tabId: string) {
   }
   activeTabId = tab.id;
   focusedTabId = tab.id;
-  activeSpaceId = tab.spaceId;
+  if (activeSpaceId !== tab.spaceId) {
+    activeSpaceId = tab.spaceId;
+    applySpaceAppearance();
+  }
   database.setPreference('activeSpaceId', activeSpaceId);
   database.setPreference('activeTabId', activeTabId);
   database.updateTab(tab.id, { lastActiveAt: Date.now() });
@@ -563,6 +584,11 @@ function installIPC() {
     }
     publishState();
   });
+  ipcMain.on('browser:start-page-submit', (event, text: string) => {
+    if (event.senderFrame !== event.sender.mainFrame || event.sender.getURL() !== NEW_TAB_URL || typeof text !== 'string' || !text.trim()) return;
+    if (!tabIdForWebContentsId(event.sender.id)) return;
+    void event.sender.loadURL(normalizeInput(text)).catch(() => undefined);
+  });
   ipcMain.handle('browser:get-state', () => browserState());
   ipcMain.handle('browser:create-tab', (_event, input?: string) => input === undefined ? newTabForInput() : createTab(input));
   ipcMain.handle('browser:select-tab', (_event, id: string) => showTab(id));
@@ -634,13 +660,17 @@ function installIPC() {
   ipcMain.handle('browser:save-space-theme', (event, id: string, theme) => {
     if (event.sender !== window.webContents) throw new Error('Invalid theme editor');
     database.saveSpaceTheme(id, theme);
+    if (activeSpaceId === id) applySpaceAppearance();
     publishState();
   });
   ipcMain.handle('browser:navigate', (_event, input: string) => {
     const target = normalizeInput(input);
     if (process.env.NORTHSTAR_CAPTURE_PATH) captureNavigationRequest = target;
     const view = focusedView();
-    if (view) void view.webContents.loadURL(target).catch(() => undefined);
+    if (view) {
+      view.webContents.focus();
+      void view.webContents.loadURL(target).catch(() => undefined);
+    }
   });
   ipcMain.handle('browser:go-back', () => {
     const view = focusedView();
@@ -697,6 +727,7 @@ function installIPC() {
     contentBounds = { x: Math.max(0, Math.round(next.x)), y: Math.max(0, Math.round(next.y)), width: Math.max(1, Math.round(next.width)), height: Math.max(1, Math.round(next.height)) };
     layoutViews();
   });
+  ipcMain.on('browser:focus-page', () => { if (!overlayOpen) focusedView()?.webContents.focus(); });
   ipcMain.on('browser:set-overlay-open', (_event, open: boolean) => {
     overlayOpen = Boolean(open);
     setPageViewsVisible(!overlayOpen);
@@ -708,9 +739,7 @@ function installIPC() {
 async function createWindow() {
   window = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 620, show: false,
-    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#233747',
-    vibrancy: process.platform === 'darwin' ? 'under-window' : undefined,
-    visualEffectState: 'active',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141417' : '#f3f3f5',
     titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
     webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   });
@@ -724,7 +753,9 @@ async function createWindow() {
   window.focus();
   window.moveTop();
   app.focus({ steal: true });
-  window.on('resize', () => window.webContents.send('browser:state', browserState()));
+  window.on('resize', () => {
+    publishState();
+  });
   window.on('blur', () => {
     if (windowBlurTimer) clearTimeout(windowBlurTimer);
     windowBlurTimer = setTimeout(() => {
@@ -756,6 +787,7 @@ async function createWindow() {
   window.webContents.on('before-input-event', handleShortcut);
   const rememberedSpace = database.getPreference('activeSpaceId');
   activeSpaceId = database.listSpaces().some((space) => space.id === rememberedSpace) ? rememberedSpace! : database.listSpaces()[0].id;
+  applySpaceAppearance();
   if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1' && database.listTabs().length === 0) {
     const documentation = database.createTab(activeSpaceId, NEW_TAB_URL);
     database.updateTab(documentation.id, { title: 'Documentation', pinned: true });
@@ -828,21 +860,21 @@ async function createWindow() {
             const toggle = document.querySelector('button[aria-controls="' + id + '"]');
             const items = document.getElementById(id);
             const otherItems = document.getElementById(otherId);
-            if (!toggle || !items?.checkVisibility() || !otherItems?.checkVisibility()) return false;
+            if (!toggle || !items || !otherItems || toggle.getAttribute('aria-expanded') !== 'false' || items.checkVisibility() || otherItems.checkVisibility()) return false;
             toggle.click();
             await Promise.resolve();
-            if (toggle.getAttribute('aria-expanded') !== 'false' || items.checkVisibility() || !otherItems.checkVisibility()) return false;
+            if (toggle.getAttribute('aria-expanded') !== 'true' || !items.checkVisibility() || otherItems.checkVisibility()) return false;
             toggle.click();
             await Promise.resolve();
-            if (toggle.getAttribute('aria-expanded') !== 'true' || !items.checkVisibility()) return false;
+            if (toggle.getAttribute('aria-expanded') !== 'false' || items.checkVisibility() || otherItems.checkVisibility()) return false;
           }
           return true;
         })()`);
-        if (!disclosuresWork) throw new Error('Favorites and Pinned did not collapse and expand independently');
+        if (!disclosuresWork) throw new Error('Favorites and Pinned must start collapsed and toggle independently');
         const commandTestInput = process.env.NORTHSTAR_NAVIGATION_CHECK_URL ?? 'example.com';
         const expectedNavigation = normalizeInput(commandTestInput);
         const commandInputCheck = await window.webContents.executeJavaScript(`(async () => {
-          document.querySelector('.search-button')?.click();
+          document.querySelector('.location-pill')?.click();
           await new Promise((resolve) => setTimeout(resolve, 100));
           const input = document.querySelector('.command-bar input');
           if (!(input instanceof HTMLInputElement)) return { open: false, focused: false, typed: false };
@@ -851,17 +883,17 @@ async function createWindow() {
           setter?.call(input, ${JSON.stringify(commandTestInput)});
           input.dispatchEvent(new Event('input', { bubbles: true }));
           await new Promise((resolve) => setTimeout(resolve, 50));
-          return { open: Boolean(document.querySelector('.command-backdrop')), focused: document.activeElement === input, typed: input.value === ${JSON.stringify(commandTestInput)} };
+          return { open: Boolean(document.querySelector('.command-bar')), focused: document.activeElement === input, typed: input.value === ${JSON.stringify(commandTestInput)} };
         })()`);
         const captureExtension = extname(process.env.NORTHSTAR_CAPTURE_PATH!);
         const commandCapturePath = `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-command${captureExtension}`;
-        const pageHidden = overlayOpen;
+        const pageVisible = activeView?.getVisible() === true;
         const commandImage = await window.webContents.capturePage();
         await writeFile(commandCapturePath, commandImage.toPNG());
         const commandClosed = await window.webContents.executeJavaScript(`(async () => {
           document.querySelector('.command-bar')?.requestSubmit();
           await new Promise((resolve) => setTimeout(resolve, 100));
-          return !document.querySelector('.command-backdrop');
+          return !document.querySelector('.command-bar');
         })()`);
         const navigationSubmitted = captureNavigationRequest === expectedNavigation;
         let navigationLoaded = false;
@@ -909,8 +941,8 @@ async function createWindow() {
         })()`);
         console.log('Mini-player diagnostics', { fixtureReady: miniPlayerFixtureReady, requested: miniPlayerRequested, scriptInvoked: miniPlayerScriptInvoked });
         if (!miniPlayerFixtureReady || !miniPlayerRequested || !miniPlayerScriptInvoked) throw new Error('Mini-player runtime check failed');
-        console.log('Command bar diagnostics', { ...commandInputCheck, pageHidden, submitted: navigationSubmitted, loaded: navigationLoaded, closed: commandClosed, pageRestored: !overlayOpen });
-        if (!commandInputCheck.open || !commandInputCheck.focused || !commandInputCheck.typed || !pageHidden || !navigationSubmitted || (process.env.NORTHSTAR_NAVIGATION_CHECK_URL && !navigationLoaded) || !commandClosed || overlayOpen) throw new Error('Command bar runtime check failed');
+        console.log('Command bar diagnostics', { ...commandInputCheck, pageVisible, submitted: navigationSubmitted, loaded: navigationLoaded, closed: commandClosed, pageRestored: !overlayOpen });
+        if (!commandInputCheck.open || !commandInputCheck.focused || !commandInputCheck.typed || !pageVisible || !navigationSubmitted || (process.env.NORTHSTAR_NAVIGATION_CHECK_URL && !navigationLoaded) || !commandClosed || overlayOpen) throw new Error('Command bar runtime check failed');
         const organizationCheck = await window.webContents.executeJavaScript(`(async () => {
           const initial = await window.northstar.getState();
           const folder = initial.folders.find((item) => item.spaceId === initial.activeSpaceId);
@@ -1011,6 +1043,7 @@ app.whenReady().then(async () => {
   }
   miniPlayerEnabled = parseMiniPlayerEnabled(database.getPreference(MINI_PLAYER_ENABLED_PREFERENCE));
   installIPC();
+  nativeTheme.on('updated', paintWindow);
   await createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) void createWindow(); });
 });

@@ -15,19 +15,16 @@
     "package:mac": "npm run build && electron-packager . Havril --platform=darwin --arch=arm64 --icon=assets/Havril.icns --app-bundle-id=com.thibautbatale.northstar --out=release --overwrite --prune=true --ignore='^/(release|src|electron|analysis|scripts|assets)(/|$)|^/dist-electron/.*\\.test\\.js$' && codesign --force --deep --sign - release/Havril-darwin-arm64/Havril.app",
     "postpackage:mac": "/usr/bin/python3 scripts/install-mac.py"
   },
-  "dependencies": {
-  },
   "devDependencies": {
     "@electron/packager": "latest",
-    "@vitejs/plugin-react": "latest",
-    "electron": "latest",
-    "lucide-react": "latest",
-    "react": "latest",
-    "react-dom": "latest",
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
+    "@vitejs/plugin-react": "latest",
     "concurrently": "latest",
+    "electron": "latest",
+    "react": "latest",
+    "react-dom": "latest",
     "typescript": "latest",
     "vite": "latest",
     "wait-on": "latest"

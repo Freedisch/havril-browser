@@ -33,6 +33,7 @@ export interface NorthstarAPI {
   importArc(): Promise<{ canceled: boolean; spaces: number; folders: number; tabs: number }>;
   goBack(): Promise<void>; goForward(): Promise<void>; reload(): Promise<void>;
   setContentBounds(bounds: { x: number; y: number; width: number; height: number }): void;
+  focusPage(): void;
   setOverlayOpen(open: boolean): void;
   onState(callback: (state: BrowserState) => void): () => void; onFocusCommandBar(callback: (address: string) => void): () => void;
   onFocusFind(callback: () => void): () => void;
