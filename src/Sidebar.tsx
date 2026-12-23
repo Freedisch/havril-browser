@@ -7,6 +7,7 @@ import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu';
 import { Favicon } from './Favicon';
 import { Icon } from './icons';
 import { useSidebarMotion } from './motion';
+import { useSpaceSwipe } from './spaceSwipe';
 import type { BrowserState, BrowserTab, Folder, Space } from './types';
 
 const TAB_DRAG_TYPE = 'application/x-northstar-tab';
@@ -213,6 +214,7 @@ interface SidebarProps {
 
 export function Sidebar({ state, ui, hidden, updateUi, onRequest }: SidebarProps) {
   const { mode, pinnedOpen, favoritesOpen, openFolders } = ui;
+  const sidebarRef = useRef<HTMLElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const glyphs = useGlyphs(state.spaces);
   const currentSpace = state.spaces.find((space) => space.id === state.activeSpaceId);
@@ -222,6 +224,7 @@ export function Sidebar({ state, ui, hidden, updateUi, onRequest }: SidebarProps
   const downloading = state.downloads.some((download) => download.state === 'progressing');
   const activeTab = state.tabs.find((tab) => tab.id === (state.focusedTabId ?? state.activeTabId));
   useSidebarMotion(treeRef, state.activeSpaceId, state.spaces.findIndex((space) => space.id === state.activeSpaceId), activeTab?.id);
+  useSpaceSwipe(sidebarRef, treeRef, state.spaces.map((space) => space.id), state.activeSpaceId);
 
   const togglePanel = (panel: 'history' | 'downloads' | 'archive') => updateUi({ mode: mode === panel ? 'tabs' : panel });
   const toggleFolder = (id: string) => updateUi({ openFolders: { [id]: !(openFolders[id] ?? true) } });
@@ -239,7 +242,7 @@ export function Sidebar({ state, ui, hidden, updateUi, onRequest }: SidebarProps
     if (confirm(`Delete “${folder.name}”? Its tabs and subfolders will move up one level.`)) void window.northstar.deleteFolder(folder.id);
   };
 
-  return <aside id="browser-sidebar" className="sidebar" hidden={hidden}>
+  return <aside ref={sidebarRef} id="browser-sidebar" className="sidebar" hidden={hidden}>
     <div className="drag-strip" />
     <div className="sidebar-header">
       <button className="space-name" title="Space actions" aria-haspopup="menu" disabled={!currentSpace} onClick={() => currentSpace && window.northstar.showSpaceActions(currentSpace.id)}><GlyphMark glyph={glyphs.get(state.activeSpaceId)} height={26} /><span>{currentSpace?.name ?? 'Personal'}</span><Icon name="more" /></button>
