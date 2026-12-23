@@ -18,6 +18,9 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Local SQLite storage in the Electron user-data directory
 - Local browsing history and a download manager that saves into the system Downloads folder
 - Visible, one-request-only site permission prompts with deny as an explicit option
+- Saved passwords and passkeys, encrypted with a key in the macOS keychain: autofill under sign-in fields, offers to save, Touch ID, and Havril's own passkeys for sites that support them
+- Import of saved passwords from Arc, Chrome and other Chromium browsers, at every launch if you like, and of passwords and passkeys from password-manager exports
+- Settings (`⌘,`) for passwords, browser imports and the mini-player
 - Read-only import of the current Arc `StorableSidebar.json` or an archive, preserving Space colors, favorites, pinned/Today placement, nested folder hierarchy, duplicates, and item ordering
 
 ## Run it
@@ -26,6 +29,8 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 npm install
 npm run dev
 ```
+
+Building also compiles a small keychain module with the Xcode command-line tools (`xcode-select --install`). Without them Havril still runs, but it can't import passwords from other browsers on its own.
 
 For a production-style local run:
 
@@ -50,9 +55,10 @@ electron/    The main process.
   main.ts      App lifecycle only.
   app/         Startup and wiring: profile, menu, services.ts (creates and connects everything), window, IPC.
   browser/     Window and pages: tabs and split view, overlays, zoom, shortcuts, appearance, Space sessions.
-  features/    Mini-player, permissions, downloads, passkeys, Spaces, Arc import.
-  db/          SQLite storage. It receives its file path, so it can run without Electron.
+  features/    Mini-player, permissions, downloads, credentials (passwords, passkeys, security keys, imports), Spaces, Arc import.
+  db/          SQLite storage, and the credential vault. Each receives its file path, so it can run without Electron.
   preload/     The bridges into Havril's renderers and into web pages.
+  native/      keychain.c, the small Node-API module that reads other browsers' keys. scripts/build-native.mjs builds it.
   dev/         The `npm run capture` harness. Production code never imports it.
 src/         The renderer: shell/ (toolbar and dialogs), sidebar/, palette/ (⌘T), theme/, components/, styles/.
 ```
@@ -72,8 +78,8 @@ Some motion code comes from Melon, and the typeface is Archivo. See [THIRD_PARTY
 
 ## Data ownership
 
-The editable source code is this directory (see [Project structure](#project-structure)). Browser organization, history, and download metadata live in `northstar.sqlite`. Chromium cookies and site storage use per-space Electron session partitions. The Arc importer defaults to the current `StorableSidebar.json`, reads it without modifying Arc, and copies only Space presentation, sidebar hierarchy, favorites, folder names, and HTTP(S) tab titles, URLs, activity times, placement, and ordering. Empty and nested folders are retained. Arc split-view wrappers are imported as adjacent sibling tabs because Havril manages split view independently. Passwords, cookies, encryption keys, sessions, and WebAuthn credentials are never copied.
+The editable source code is this directory (see [Project structure](#project-structure)). Browser organization, history, and download metadata live in `northstar.sqlite`. Saved passwords and passkeys live in `credentials.sqlite`, with passwords and private keys encrypted by a key in the macOS keychain. Chromium cookies and site storage use per-space Electron session partitions. The Arc importer defaults to the current `StorableSidebar.json`, reads it without modifying Arc, and copies only Space presentation, sidebar hierarchy, favorites, folder names, and HTTP(S) tab titles, URLs, activity times, placement, and ordering. Empty and nested folders are retained. Arc split-view wrappers are imported as adjacent sibling tabs because Havril manages split view independently. The sidebar importer never copies passwords, cookies, encryption keys, sessions, or WebAuthn credentials. Passwords are imported only when you choose a browser profile or a file in the Passwords panel.
 
 Automatic mini-player is enabled by default and can be toggled with the Picture-in-Picture button in the toolbar. It selects the largest visible, actively playing HTML5 video, uses Chromium's native Picture-in-Picture window, and returns the video to its page when the source tab becomes visible again. Sites can disable Picture-in-Picture, and canvas-rendered or some DRM-protected video may not be eligible.
 
-See [PASSKEYS.md](PASSKEYS.md) for supported WebAuthn security-key behavior and the macOS limitation affecting third-party platform passkeys.
+See [PASSKEYS.md](PASSKEYS.md) for how Havril stores, fills and imports passwords and passkeys, and which passkeys can't be imported.
