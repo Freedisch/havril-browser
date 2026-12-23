@@ -1,20 +1,15 @@
-import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { BrowserTab, DownloadEntry, Folder, HistoryEntry, Space } from './types';
-import type { ImportedArcSpace } from './arc-importer';
-
-import { isSpaceTheme, type SpaceTheme } from './space-theme';
+import { isSpaceTheme, type SpaceTheme } from '../../shared/space-theme';
+import type { BrowserTab, DownloadEntry, Folder, HistoryEntry, Space } from '../../shared/types';
+import type { ImportedArcSpace } from './imported-space';
 
 export class BrowserDatabase {
   private db: DatabaseSync;
 
-  constructor() {
-    const dataDirectory = join(app.getPath('userData'), 'data');
-    mkdirSync(dataDirectory, { recursive: true });
-    this.db = new DatabaseSync(join(dataDirectory, 'northstar.sqlite'));
+  /** `filePath` can be `:memory:` for a throwaway database. */
+  constructor(filePath: string) {
+    this.db = new DatabaseSync(filePath);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.migrate();
   }

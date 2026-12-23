@@ -1,27 +1,4 @@
-export interface ImportedArcFolder {
-  sourceId: string;
-  name: string;
-  parentSourceId?: string;
-  pinned: boolean;
-  position: number;
-}
-
-export interface ImportedArcTab {
-  title: string;
-  url: string;
-  pinned: boolean;
-  favorite: boolean;
-  folderSourceId?: string;
-  position: number;
-  lastActiveAt: number;
-}
-
-export interface ImportedArcSpace {
-  name: string;
-  color?: string;
-  folders: ImportedArcFolder[];
-  tabs: ImportedArcTab[];
-}
+import type { ImportedArcFolder, ImportedArcSpace, ImportedArcTab } from '../../db/imported-space';
 
 type UnknownRecord = Record<string, unknown>;
 

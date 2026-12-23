@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseMiniPlayerEnabled, rankVideoCandidates, type VideoCandidateMetrics } from './mini-player';
+import { parseMiniPlayerEnabled, rankVideoCandidates, type VideoCandidateMetrics } from './video';
 
 test('automatic mini-player defaults on and honors an explicit disabled preference', () => {
   assert.equal(parseMiniPlayerEnabled(undefined), true);

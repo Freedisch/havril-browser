@@ -1,13 +1,13 @@
 import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { PAGE_RADIUS, SIDEBAR_WIDTH } from '../electron/layout';
-import type { SidebarRequest } from '../electron/sidebar-peek';
-import { spaceVariables } from '../electron/space-look';
-import { defaultTheme, type SpaceTheme } from '../electron/space-theme';
+import { PAGE_RADIUS, SIDEBAR_WIDTH } from '@shared/layout';
+import type { SidebarRequest } from '@shared/sidebar-peek';
+import { spaceVariables } from '@shared/space-look';
+import { defaultTheme, type SpaceTheme } from '@shared/space-theme';
 import { BlockField, Loader } from './Blocks';
 import { Icon } from './icons';
 import { Sidebar, useGlyphs, useSidebarUi } from './Sidebar';
 import { SpaceThemeEditor } from './SpaceThemeEditor';
-import type { BrowserState } from './types';
+import type { BrowserState } from '@shared/types';
 
 export const initialState: BrowserState = { spaces: [], tabs: [], archivedTabs: [], folders: [], history: [], downloads: [], activeSpaceId: '', canGoBack: false, canGoForward: false, loading: false, zoomFactor: 1, miniPlayerEnabled: true };
 

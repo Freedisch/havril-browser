@@ -39,7 +39,7 @@ const html = `<!doctype html>
 <body><main><h1>Havril</h1><p>Press <kbd>⌘ L</kbd> to go somewhere.</p></main></body>
 </html>`;
 
-export const LEGACY_GLASS_TAB_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+const LEGACY_GLASS_TAB_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
 
 // The start page before the block design.
 const roundedHtml = `<!doctype html>
@@ -77,4 +77,14 @@ const roundedHtml = `<!doctype html>
   </form>
 </main></body></html>`;
 
-export const LEGACY_ROUNDED_TAB_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(roundedHtml);
+const LEGACY_ROUNDED_TAB_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(roundedHtml);
+
+// The first start pages, which named the browser.
+function legacyNamedTabURL(name: string) {
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><title>New Tab</title><meta name="color-scheme" content="dark"><style>body{margin:0;background:#16151b;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100vh}main{text-align:center}h1{font-size:38px;margin:0 0 10px}p{color:#999}</style></head><body><main><h1>${name}</h1><p>Press ⌘L to go somewhere.</p></main></body></html>`);
+}
+
+/** Every start page address tabs may still have saved. They open the current start page instead. */
+export const LEGACY_NEW_TAB_URLS: ReadonlySet<string> = new Set([
+  LEGACY_ROUNDED_TAB_URL, LEGACY_GLASS_TAB_URL, legacyNamedTabURL('Havril'), legacyNamedTabURL('Northstar')
+]);

@@ -1,0 +1,50 @@
+import { NEW_TAB_URL } from './new-tab-page';
+import type { PageZoom } from './page-zoom';
+import type { PaletteOverlay } from './palette-overlay';
+import type { Shell } from './shell';
+import type { TabManager } from './tabs';
+
+/** Browser shortcuts, caught before the shell, a page or an overlay sees the keys. */
+export class Shortcuts {
+  constructor(
+    private readonly shell: Shell,
+    private readonly tabs: TabManager,
+    private readonly palette: PaletteOverlay,
+    private readonly zoom: PageZoom,
+    private readonly publish: () => void
+  ) {}
+
+  /** `sourceTabId` is the tab whose page had the keys, if any. */
+  readonly handle = (event: Electron.Event, input: Electron.Input, sourceTabId = this.tabs.focusedTabId) => {
+    const primary = process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta;
+    if (!primary || input.alt || input.type !== 'keyDown') return;
+    const key = input.key.toLowerCase();
+    if (['=', '+', '-', '0'].includes(key)) {
+      event.preventDefault();
+      this.zoom.change(key === '0' ? 'reset' : key === '-' ? 'out' : 'in');
+      return;
+    }
+    if (input.shift) return;
+    if (sourceTabId) this.tabs.noteFocus(sourceTabId);
+    if (this.palette.isOpen && key === 'w') { event.preventDefault(); this.palette.dismiss(); return; }
+    if (this.palette.isOpen && (key === 'l' || key === 'f')) this.palette.dismiss();
+    if (key === 'l') {
+      event.preventDefault();
+      const url = this.tabs.focusedView()?.webContents.getURL();
+      this.focusAddressBar(url && url !== NEW_TAB_URL ? url : '');
+    }
+    if (key === 'f') {
+      event.preventDefault();
+      this.shell.window.webContents.focus();
+      this.shell.window.webContents.send('browser:focus-find');
+      this.publish();
+    }
+    if (key === 't') { event.preventDefault(); this.palette.show(); }
+    if (key === 'w' && sourceTabId) { event.preventDefault(); this.tabs.close(sourceTabId); }
+  };
+
+  private focusAddressBar(address: string) {
+    this.shell.window.webContents.focus();
+    this.shell.window.webContents.send('browser:focus-command-bar', address);
+  }
+}

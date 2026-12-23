@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { resolveAddress } from '../electron/navigation';
-import { recentTabs, type PaletteCommand, type PaletteData } from '../electron/tab-palette';
-import { spaceVariables } from '../electron/space-look';
+import { resolveAddress } from '@shared/navigation';
+import { recentTabs, type PaletteCommand, type PaletteData } from '@shared/tab-palette';
+import { spaceVariables } from '@shared/space-look';
 import { Favicon } from './Favicon';
 import { Icon, type IconName } from './icons';
 import './new-tab-palette.css';

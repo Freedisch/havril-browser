@@ -1,14 +1,14 @@
 import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SidebarRequest, SidebarUi } from '../electron/sidebar-peek';
-import { spaceGlyphs, spaceVariables } from '../electron/space-look';
-import { defaultTheme } from '../electron/space-theme';
+import type { SidebarRequest, SidebarUi } from '@shared/sidebar-peek';
+import { spaceGlyphs, spaceVariables } from '@shared/space-look';
+import { defaultTheme } from '@shared/space-theme';
 import { GlyphMark } from './Blocks';
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu';
 import { Favicon } from './Favicon';
 import { Icon } from './icons';
 import { useSidebarMotion } from './motion';
 import { useSpaceSwipe } from './spaceSwipe';
-import type { BrowserState, BrowserTab, Folder, Space } from './types';
+import type { BrowserState, BrowserTab, Folder, Space } from '@shared/types';
 
 const TAB_DRAG_TYPE = 'application/x-northstar-tab';
 

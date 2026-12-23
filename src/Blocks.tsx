@@ -1,6 +1,6 @@
 import { useMemo, type CSSProperties } from 'react';
-import { blockField, FIELD, HAVRIL_GLYPH, type Glyph } from '../electron/space-look';
-import type { SpaceTheme } from '../electron/space-theme';
+import { blockField, FIELD, HAVRIL_GLYPH, type Glyph } from '@shared/space-look';
+import type { SpaceTheme } from '@shared/space-theme';
 
 // Row heights copy the Havril mark: tall blocks above and below a square one.
 const ROWS = [{ y: 0, height: 5 }, { y: 5, height: 3 }, { y: 8, height: 5 }];

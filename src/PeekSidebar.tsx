@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { PEEK_SLIDE_DURATION } from '../electron/sidebar-peek';
-import { spaceVariables } from '../electron/space-look';
-import { defaultTheme } from '../electron/space-theme';
+import { PEEK_SLIDE_DURATION } from '@shared/sidebar-peek';
+import { spaceVariables } from '@shared/space-look';
+import { defaultTheme } from '@shared/space-theme';
 import { initialState } from './App';
 import { Sidebar, useSidebarUi } from './Sidebar';
 

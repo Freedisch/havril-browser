@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
-import { spaceSwipe, SWIPE_GAP } from '../electron/space-swipe';
+import { spaceSwipe, SWIPE_GAP } from '@shared/space-swipe';
 
 /** Swiping sideways over the sidebar switches Spaces. `content` leans with the fingers until then. */
 export function useSpaceSwipe(sidebar: RefObject<HTMLElement | null>, content: RefObject<HTMLElement | null>, spaceIds: string[], activeId: string) {

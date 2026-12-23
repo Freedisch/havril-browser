@@ -1,0 +1,386 @@
+import { WebContentsView, type Session } from 'electron';
+import { PAGE_RADIUS, SPLIT_GAP } from '../../shared/layout';
+import type { ContentBounds } from '../../shared/api';
+import type { BrowserTab, FindResult } from '../../shared/types';
+import { PAGE_PRELOAD } from '../paths';
+import type { BrowserDatabase } from '../db/database';
+import { NEW_TAB_URL, normalizeInput, restoredTabURL } from './new-tab-page';
+import type { PageZoom } from './page-zoom';
+import { spacePartition, type SpaceSessions } from './sessions';
+import type { Shell } from './shell';
+
+/**
+ * What other parts of the browser need to hear about. Tabs do not import those parts; app/services.ts connects them.
+ */
+export interface TabHooks {
+  /** Another tab is about to take the page area. */
+  beforeShow(): void;
+  /** The active Space changed. */
+  spaceChanged(): void;
+  /** A page view was added on top of the window's views. */
+  pageAdded(): void;
+  /** A tab became visible. */
+  shown(tabId: string): void;
+  /** A tab left the page area, or none was showing. */
+  hidden(tabId: string | undefined): void;
+  /** A tab is about to close or move to the archive. */
+  closing(tabId: string): void;
+  /** A tab's page navigated away, or its view is going away. */
+  forget(tabId: string): void;
+  /** Keys pressed in a page, before the page sees them. */
+  input(event: Electron.Event, input: Electron.Input, tabId: string): void;
+  /** Pointer movement over a page. */
+  mouse(event: Electron.Event, mouse: Electron.MouseInputEvent): void;
+}
+
+/**
+ * The open pages: one native view per tab, the active tab, the optional split tab and the one with focus. Only this
+ * class changes them, so it can keep them consistent.
+ */
+export class TabManager {
+  private readonly views = new Map<string, WebContentsView>();
+  private spaceId = '';
+  private activeId?: string;
+  private splitId?: string;
+  private focusedId?: string;
+  private activePage?: WebContentsView;
+  private splitPage?: WebContentsView;
+  private bounds: ContentBounds = { x: 292, y: 52, width: 900, height: 700 };
+  private overlay = false;
+  private found?: FindResult;
+  /** Set by the capture harness to see what the command bar asked for. */
+  onNavigate?: (target: string) => void;
+
+  constructor(
+    private readonly db: BrowserDatabase,
+    private readonly shell: Shell,
+    private readonly zoom: PageZoom,
+    private readonly sessions: SpaceSessions,
+    private readonly publish: () => void,
+    private readonly hooks: TabHooks
+  ) {}
+
+  get activeSpaceId() { return this.spaceId; }
+  get activeTabId() { return this.activeId; }
+  get splitTabId() { return this.splitId; }
+  get focusedTabId() { return this.focusedId; }
+  get activeView() { return this.activePage; }
+  get contentBounds(): Readonly<ContentBounds> { return this.bounds; }
+  /** True while a dialog in the shell covers the page area, so the pages are hidden. */
+  get overlayOpen() { return this.overlay; }
+  get findResult() { return this.found; }
+
+  /** At startup, before any tab shows. */
+  restoreSpace(spaceId: string) { this.spaceId = spaceId; }
+
+  /** A shortcut came from this tab, so it has focus now. */
+  noteFocus(tabId: string) { this.focusedId = tabId; }
+
+  focusedView() {
+    return this.focusedId ? this.views.get(this.focusedId) : this.activePage;
+  }
+
+  view(tabId: string) { return this.views.get(tabId); }
+  pages() { return this.views.values(); }
+
+  tabIdFor(webContentsId: number) {
+    return [...this.views].find(([, view]) => view.webContents.id === webContentsId)?.[0];
+  }
+
+  // ---- Layout -------------------------------------------------------------------------------------------------------
+
+  setContentBounds(next: ContentBounds) {
+    this.bounds = { x: Math.max(0, Math.round(next.x)), y: Math.max(0, Math.round(next.y)), width: Math.max(1, Math.round(next.width)), height: Math.max(1, Math.round(next.height)) };
+    this.layout();
+  }
+
+  setOverlayOpen(open: boolean) {
+    this.overlay = Boolean(open);
+    this.activePage?.setVisible(!this.overlay);
+    this.splitPage?.setVisible(!this.overlay);
+  }
+
+  focusPage() {
+    if (!this.overlay) this.focusedView()?.webContents.focus();
+  }
+
+  private layout() {
+    const { activePage, splitPage, bounds } = this;
+    if (!activePage) return;
+    if (!splitPage) {
+      activePage.setBounds(bounds);
+      activePage.setBorderRadius(PAGE_RADIUS);
+      return;
+    }
+    const leftWidth = Math.floor((bounds.width - SPLIT_GAP) / 2);
+    activePage.setBounds({ ...bounds, width: leftWidth });
+    splitPage.setBounds({ x: bounds.x + leftWidth + SPLIT_GAP, y: bounds.y, width: bounds.width - leftWidth - SPLIT_GAP, height: bounds.height });
+    activePage.setBorderRadius(PAGE_RADIUS);
+    splitPage.setBorderRadius(PAGE_RADIUS);
+  }
+
+  // ---- Showing tabs -------------------------------------------------------------------------------------------------
+
+  show(tabId: string) {
+    this.hooks.beforeShow();
+    const tab = this.db.listTabs().find((candidate) => candidate.id === tabId);
+    if (!tab) return;
+    if (tab.id === this.splitId && this.splitPage) {
+      this.hooks.shown(tab.id);
+      this.focusedId = tab.id;
+      this.splitPage.webContents.focus();
+      this.publish();
+      return;
+    }
+    if (tab.id === this.activeId && this.activePage) {
+      this.hooks.shown(tab.id);
+      this.focusedId = tab.id;
+      this.activePage.webContents.focus();
+      this.publish();
+      return;
+    }
+    if (this.splitId && tab.spaceId !== this.spaceId) this.closeSplit();
+    if (this.activePage) {
+      this.hooks.hidden(this.activeId);
+      this.shell.window.contentView.removeChildView(this.activePage);
+    }
+    this.activeId = tab.id;
+    this.focusedId = tab.id;
+    if (this.spaceId !== tab.spaceId) {
+      this.spaceId = tab.spaceId;
+      this.hooks.spaceChanged();
+    }
+    this.db.setPreference('activeSpaceId', this.spaceId);
+    this.db.setPreference('activeTabId', this.activeId);
+    this.db.updateTab(tab.id, { lastActiveAt: Date.now() });
+    this.found = undefined;
+    const page = this.views.get(tab.id) ?? this.createView(tab);
+    this.activePage = page;
+    this.shell.window.contentView.addChildView(page);
+    this.hooks.pageAdded();
+    this.hooks.shown(tab.id);
+    page.setVisible(!this.overlay);
+    this.layout();
+    page.webContents.focus();
+    this.publish();
+  }
+
+  openSplit(tabId: string) {
+    const tab = this.db.listTabs().find((candidate) => candidate.id === tabId && candidate.spaceId === this.spaceId);
+    if (!tab || tab.id === this.activeId) return;
+    if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
+    this.splitId = tab.id;
+    this.focusedId = tab.id;
+    this.db.setPreference('splitTabId', tab.id);
+    const page = this.views.get(tab.id) ?? this.createView(tab);
+    this.splitPage = page;
+    this.shell.window.contentView.addChildView(page);
+    this.hooks.pageAdded();
+    page.setVisible(!this.overlay);
+    this.layout();
+    page.webContents.focus();
+    this.publish();
+  }
+
+  closeSplit() {
+    if (this.splitPage) {
+      this.hooks.hidden(this.splitId);
+      this.shell.window.contentView.removeChildView(this.splitPage);
+    }
+    this.splitPage = undefined;
+    this.splitId = undefined;
+    this.focusedId = this.activeId;
+    this.db.setPreference('splitTabId', '');
+    this.layout();
+    this.activePage?.webContents.focus();
+    this.publish();
+  }
+
+  /** Opens what `input` names, or the start page, in a new tab of the active Space. */
+  create(input = '') {
+    const tab = this.db.createTab(this.spaceId, normalizeInput(input));
+    this.show(tab.id);
+    return tab;
+  }
+
+  close(tabId: string) { this.remove(tabId, false); }
+  archive(tabId: string) { this.remove(tabId, true); }
+
+  restore(tabId: string) {
+    this.db.restoreTab(tabId);
+    this.show(tabId);
+  }
+
+  private remove(tabId: string, archive: boolean) {
+    const view = this.views.get(tabId);
+    if (view) {
+      this.hooks.closing(tabId);
+      if (view === this.activePage || view === this.splitPage) this.shell.window.contentView.removeChildView(view);
+      view.webContents.close();
+      this.views.delete(tabId);
+    }
+    archive ? this.db.archiveTab(tabId) : this.db.closeTab(tabId);
+    if (tabId === this.splitId) {
+      this.splitPage = undefined;
+      this.splitId = undefined;
+      this.focusedId = this.activeId;
+      this.db.setPreference('splitTabId', '');
+      this.layout();
+      this.activePage?.webContents.focus();
+      this.publish();
+      return;
+    }
+    if (tabId === this.activeId) {
+      if (this.splitPage && this.splitId) {
+        this.activePage = this.splitPage;
+        this.activeId = this.splitId;
+        this.focusedId = this.activeId;
+        this.splitPage = undefined;
+        this.splitId = undefined;
+        this.db.setPreference('activeTabId', this.activeId);
+        this.db.setPreference('splitTabId', '');
+        this.layout();
+        this.activePage.webContents.focus();
+        this.publish();
+        return;
+      }
+      this.activePage = undefined;
+      this.activeId = undefined;
+      this.focusedId = undefined;
+      const next = this.db.listTabs().find((tab) => tab.spaceId === this.spaceId);
+      next ? this.show(next.id) : this.create();
+    } else this.publish();
+  }
+
+  /** Closes every page of a deleted Space. `detach` also clears the page area, when another Space takes over. */
+  closeSpace(spaceSession: Session, detach: boolean) {
+    if (detach) {
+      if (this.activePage) this.shell.window.contentView.removeChildView(this.activePage);
+      if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
+      this.activePage = this.splitPage = undefined;
+      this.focusedId = this.activeId = this.splitId = undefined;
+    }
+    for (const [tabId, view] of this.views) {
+      if (view.webContents.session !== spaceSession) continue;
+      this.views.delete(tabId);
+      this.hooks.forget(tabId);
+      view.webContents.close();
+    }
+  }
+
+  /** The window closed: forget what was showing. Call `closeAll` once the overlays are gone too. */
+  detach() {
+    this.activePage = this.splitPage = undefined;
+    this.activeId = this.splitId = this.focusedId = undefined;
+    this.found = undefined;
+    this.overlay = false;
+  }
+
+  closeAll() {
+    for (const [tabId, view] of this.views) {
+      this.hooks.forget(tabId);
+      if (!view.webContents.isDestroyed()) view.webContents.close();
+    }
+    this.views.clear();
+  }
+
+  // ---- The focused page ---------------------------------------------------------------------------------------------
+
+  navigate(input: string) {
+    const target = normalizeInput(input);
+    this.onNavigate?.(target);
+    const view = this.focusedView();
+    if (view) {
+      view.webContents.focus();
+      void view.webContents.loadURL(target).catch(() => undefined);
+    }
+  }
+
+  goBack() {
+    const history = this.focusedView()?.webContents.navigationHistory;
+    if (history?.canGoBack()) history.goBack();
+  }
+
+  goForward() {
+    const history = this.focusedView()?.webContents.navigationHistory;
+    if (history?.canGoForward()) history.goForward();
+  }
+
+  reload() { this.focusedView()?.webContents.reload(); }
+
+  find(text: string, findNext = false, forward = true) {
+    const view = this.focusedView();
+    if (!view) return;
+    if (!text) {
+      view.webContents.stopFindInPage('clearSelection');
+      this.found = undefined;
+      this.publish();
+      return;
+    }
+    view.webContents.findInPage(text, { findNext, forward });
+  }
+
+  stopFind() {
+    this.focusedView()?.webContents.stopFindInPage('clearSelection');
+    this.found = undefined;
+    this.publish();
+  }
+
+  // ---- Page views ---------------------------------------------------------------------------------------------------
+
+  private createView(tab: BrowserTab) {
+    const partition = spacePartition(tab.spaceId);
+    const view = new WebContentsView({ webPreferences: { partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true } });
+    const contents = view.webContents;
+    contents.setZoomFactor(this.zoom.factor);
+    const url = restoredTabURL(tab.url);
+    const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#ffffff');
+    setPageBackground(url);
+    contents.setWindowOpenHandler(({ url }) => {
+      void this.create(url);
+      return { action: 'deny' };
+    });
+    contents.on('before-input-event', (event, input) => this.hooks.input(event, input, tab.id));
+    contents.on('before-mouse-event', (event, mouse) => this.hooks.mouse(event, mouse));
+    contents.on('focus', () => { this.focusedId = tab.id; this.found = undefined; this.publish(); });
+    contents.on('page-title-updated', (event) => { event.preventDefault(); this.updateTabFromView(tab, view); });
+    contents.on('zoom-changed', (_event, direction) => this.zoom.change(direction));
+    contents.on('did-navigate', (_event, target) => {
+      contents.setZoomFactor(this.zoom.factor);
+      setPageBackground(target);
+      this.hooks.forget(tab.id);
+      this.recordVisit(tab, view);
+    });
+    contents.on('did-navigate-in-page', () => this.recordVisit(tab, view));
+    contents.on('did-start-loading', () => this.publish());
+    contents.on('did-stop-loading', () => this.publish());
+    contents.on('page-favicon-updated', (_event, favicons) => {
+      this.db.updateTab(tab.id, { favicon: favicons[0] }); this.publish();
+    });
+    contents.on('found-in-page', (_event, result) => {
+      if (tab.id !== this.focusedId) return;
+      this.found = { activeMatchOrdinal: result.activeMatchOrdinal, matches: result.matches };
+      this.publish();
+    });
+    contents.on('destroyed', () => this.hooks.forget(tab.id));
+    this.sessions.ensure(partition);
+    this.views.set(tab.id, view);
+    void contents.loadURL(url).catch(() => undefined);
+    return view;
+  }
+
+  private updateTabFromView(tab: BrowserTab, view: WebContentsView) {
+    const url = view.webContents.getURL();
+    const title = view.webContents.getTitle() || (url === NEW_TAB_URL ? 'New Tab' : url);
+    this.db.updateTab(tab.id, { url, title });
+    this.db.updateLatestHistoryTitle(tab.id, url, title);
+    this.publish();
+  }
+
+  private recordVisit(tab: BrowserTab, view: WebContentsView) {
+    this.updateTabFromView(tab, view);
+    const url = view.webContents.getURL();
+    this.db.recordHistory(tab.id, url, view.webContents.getTitle() || url);
+    this.publish();
+  }
+}

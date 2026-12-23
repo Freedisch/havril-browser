@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import type { Glyph } from '../electron/space-look';
-import type { SpaceTheme } from '../electron/space-theme';
+import type { Glyph } from '@shared/space-look';
+import type { SpaceTheme } from '@shared/space-theme';
 import { BlockField, GlyphMark } from './Blocks';
 import { Icon } from './icons';
 

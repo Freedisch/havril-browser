@@ -1,3 +1,6 @@
+import { resolveNavigationInput } from '../../shared/navigation';
+import { LEGACY_NEW_TAB_URLS } from './legacy-new-tab';
+
 // Tabs save this page's address. When you change the page, add the old address to legacy-new-tab.ts.
 const html = `<!doctype html>
 <html lang="en">
@@ -31,3 +34,13 @@ const html = `<!doctype html>
 </main></body></html>`;
 
 export const NEW_TAB_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+
+/** The address a saved tab should open: retired start pages become the current one. */
+export function restoredTabURL(url: string) {
+  return url && !LEGACY_NEW_TAB_URLS.has(url) ? url : NEW_TAB_URL;
+}
+
+/** What typing `input` opens. Nothing typed opens the start page. */
+export function normalizeInput(input: string) {
+  return resolveNavigationInput(input) ?? NEW_TAB_URL;
+}
