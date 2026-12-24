@@ -7,7 +7,7 @@ import type { PermissionPrompts } from './permissions';
 
 const MINUTE = 60_000;
 /** An unused tab's page is unloaded after this long. The tab stays in the sidebar. */
-export const UNLOAD_AFTER = 30 * MINUTE;
+export const UNLOAD_AFTER = 60 * MINUTE;
 /** An unused tab closes after this long. It can be restored from the archive. */
 export const CLOSE_AFTER = 12 * 60 * MINUTE;
 

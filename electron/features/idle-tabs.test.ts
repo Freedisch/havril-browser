@@ -44,7 +44,7 @@ function setup(t: TestContext) {
   };
 }
 
-test('a background page unloads after half an hour and its tab closes into the archive after twelve', (t) => {
+test('a background page unloads after an hour and its tab closes into the archive after twelve', (t) => {
   const { db, tab, after, loaded, open } = setup(t);
   const id = tab();
   after(UNLOAD_AFTER - MINUTE);
@@ -81,7 +81,7 @@ test('pinned tabs, favorites and tabs in folders unload but never close', (t) =>
   for (const id of [pinned, favorite, filed]) assert.deepEqual([loaded(id), open(id)], [false, true]);
 });
 
-test('sound, the mini-player and calls keep a page, which then gets a full half hour', (t) => {
+test('sound, the mini-player and calls keep a page, which then gets a full hour', (t) => {
   const { tab, views, audible, calls, miniPlayer, after, loaded, open } = setup(t);
   const [music, video, call] = [tab(), tab(), tab()];
   audible.add(music);
@@ -99,7 +99,7 @@ test('sound, the mini-player and calls keep a page, which then gets a full half 
   for (const id of [music, video, call]) assert.equal(loaded(id), false);
 });
 
-test('a page with unsaved work stays open and is asked again only half an hour later', (t) => {
+test('a page with unsaved work stays open and is asked again only an hour later', (t) => {
   const { tab, objecting, unloads, after, loaded, open } = setup(t);
   const id = tab();
   objecting.add(id);

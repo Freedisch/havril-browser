@@ -382,11 +382,11 @@ async function runIdleTabsCheck({ db, tabs, idleTabs }: Services) {
   const active = await open(page('Active'));
   await wait(1000); // Chromium saves scroll positions and form text a moment later.
 
-  idleTabs.sweep(minutes(29));
+  idleTabs.sweep(minutes(59));
   await wait(300);
   const early = [draft, guarded, pinned, active].every((id) => tabs.view(id));
   const contents = tabs.view(draft)!.webContents;
-  idleTabs.sweep(minutes(31));
+  idleTabs.sweep(minutes(61));
   await wait(300);
   const unloaded = contents.isDestroyed() && !tabs.view(draft) && !tabs.view(pinned) && isOpen(draft);
   const kept = Boolean(tabs.view(guarded) && tabs.view(active));
