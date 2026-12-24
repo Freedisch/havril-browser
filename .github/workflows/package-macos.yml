@@ -1,0 +1,62 @@
+name: Package macOS
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+    outputs:
+      version:
+        description: Version embedded in the verified app
+        value: ${{ jobs.package.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Verify and archive Havril for Apple Silicon
+    runs-on: macos-15
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Set the app version
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # Only the main push workflow calls this job for releases. Reruns keep their number.
+            version="${version%.*}.$GITHUB_RUN_NUMBER"
+            npm version "$version" --no-git-tag-version --ignore-scripts --allow-same-version
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Package without installing into Applications
+        run: npm --ignore-scripts run package:mac
+      - name: Verify the signed app and create the release files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          app=release/Havril-darwin-arm64/Havril.app
+          node scripts/verify-mac.mjs "$app" "$VERSION"
+          archive="Havril-$VERSION-macos-arm64.zip"
+          ditto -c -k --keepParent "$app" "release/$archive"
+          cd release
+          shasum -a 256 "$archive" > "$archive.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: havril-macos-arm64
+          path: |
+            release/Havril-*-macos-arm64.zip
+            release/Havril-*-macos-arm64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: true
