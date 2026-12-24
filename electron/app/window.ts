@@ -37,6 +37,8 @@ export async function createWindow(services: Services, hooks: StartupHooks = {})
     publishState();
   });
   miniPlayer.watch(window);
+  window.on('blur', () => permissions.denyPending());
+  shell.palette.webContents.on('focus', () => permissions.denyPending());
   window.on('closed', () => {
     sidebar.reset();
     miniPlayer.stopWatching();

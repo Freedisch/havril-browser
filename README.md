@@ -10,7 +10,8 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Favorites, pinned tabs, recursively nested collapsible folders, and drag-and-drop organization
 - Two-page split view with independent pane focus and restored split sessions
 - Restoreable tab archive plus folder rename/delete actions
-- Right-click or use a tab’s ellipsis menu for split, favorite, pin, archive, and permanent-close actions
+- Background tabs free their memory after an hour without use, and load again where you left them when you open them. Pages that play sound, show the mini-player, may be in a call or report unsaved work stay loaded. After 12 hours without use, tabs close into the archive, except pinned tabs, favorites and tabs in folders.
+- Close a tab into the archive with its × button, or right-click it for split, favorite, pin, archive, and permanent-close actions
 - Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
 - Sidebar that starts hidden and slides over the page while the pointer is at the window's left edge; the toolbar button keeps it open
 - Inline address bar (`⌘L`), find in page (`⌘F`), and a new-tab popup (`⌘T` or `+`) to search, enter an address, switch between recent tabs in the current Space, or run a command. Press `Esc` to dismiss it without creating a tab.
@@ -18,7 +19,7 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - System appearance by default, with optional per-space Light and Dark overrides
 - Local SQLite storage in the Electron user-data directory
 - Local browsing history and a download manager that saves into the system Downloads folder
-- Visible, one-request-only site permission prompts with deny as an explicit option
+- One-time permissions for the focused tab. Sites can ask to read the clipboard or use your location only after a click or keyboard activation on the page. Ordinary paste works without a prompt. Havril quietly declines requests to protect site storage from eviction.
 - Saved passwords and passkeys, encrypted with a key in the macOS keychain: autofill under sign-in fields, offers to save, Touch ID, and Havril's own passkeys for sites that support them
 - Import of saved passwords from Arc, Chrome and other Chromium browsers, at every launch if you like, and of passwords and passkeys from password-manager exports
 - Settings (`⌘,`) for passwords, browser imports and the mini-player
@@ -65,14 +66,25 @@ electron/    The main process.
   app/         Startup and wiring: profile, menu, services.ts (creates and connects everything), window, IPC.
   browser/     Window and pages: tabs and split view, overlays, zoom, shortcuts, appearance, Space sessions.
   features/    Mini-player, permissions, downloads, credentials (passwords, passkeys, security keys, imports), Spaces, Arc import.
-  db/          SQLite storage, and the credential vault. Each receives its file path, so it can run without Electron.
+  db/          Drizzle schemas, browser repositories and the credential vault. Each database can run without Electron.
   preload/     The bridges into Havril's renderers and into web pages.
   native/      keychain.c, the small Node-API module that reads other browsers' keys. scripts/build-native.mjs builds it.
   dev/         The `npm run capture` harness. Production code never imports it.
+drizzle/     Versioned SQLite migrations and schema snapshots for the browser and vault.
 src/         The renderer: shell/ (toolbar and dialogs), sidebar/, palette/ (⌘T), theme/, components/, styles/.
 ```
 
 Dependencies point one way: `app` → `features` → `browser` → `db` → `shared`. Each part receives what it needs from `app/services.ts` instead of reaching for globals. Tests sit beside the code they test, and `npm test` runs them all.
+
+## Database changes
+
+Havril uses Drizzle ORM with the synchronous `node:sqlite` driver. Use Node 24 for development. The browser and credential vault each apply their own migrations when opened. Existing profiles upgrade in place. The first migration in each directory uses `IF NOT EXISTS` so it can adopt existing tables. `electron/db/connection.ts` handles missing columns in older browser profiles before that migration runs.
+
+1. Edit the browser tables in `electron/db/schema/browser/` or the vault tables in `electron/db/schema/credentials.ts`.
+2. Run `npm run db:generate` and review the generated SQL, especially any table rebuilds. Commit the new migration and snapshot together. Leave previously released migrations unchanged.
+3. Run `npm test` to check fresh databases, legacy profiles and credential handling.
+
+Drizzle Kit runs only during development. The app reads the SQL files from `drizzle/` beside `dist-electron/`. The Chromium importer uses SQLite directly to read a copy of another browser's database, whose schema varies by version.
 
 ## Design
 

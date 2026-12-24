@@ -14,7 +14,10 @@
     "start": "npm run build && electron .",
     "capture": "NORTHSTAR_CAPTURE_PATH=/private/tmp/havril-shell.png NORTHSTAR_CAPTURE_AND_QUIT=1 NORTHSTAR_CAPTURE_FIXTURE=1 electron .",
     "package:mac": "npm run build && electron-packager . Havril --platform=darwin --arch=arm64 --icon=assets/Havril.icns --app-bundle-id=com.thibautbatale.northstar --out=release --overwrite --prune=true --ignore='^/([.]github|[.]gitleaksignore|release|src|electron|shared|docs|analysis|scripts|assets)(/|$)|^/dist-electron/electron/dev(/|$)|^/dist-electron/.*\\.test\\.js$' && node scripts/flip-fuses.mjs release/Havril-darwin-arm64/Havril.app && codesign --force --deep --sign - release/Havril-darwin-arm64/Havril.app",
-    "postpackage:mac": "/usr/bin/python3 scripts/install-mac.py"
+    "postpackage:mac": "/usr/bin/python3 scripts/install-mac.py",
+    "db:generate": "npm run db:generate:browser && npm run db:generate:vault",
+    "db:generate:browser": "drizzle-kit generate --dialect sqlite --schema ./electron/db/schema/browser --out ./drizzle/browser",
+    "db:generate:vault": "drizzle-kit generate --dialect sqlite --schema ./electron/db/schema/credentials.ts --out ./drizzle/vault"
   },
   "devDependencies": {
     "@electron/asar": "4.3.4",
@@ -25,6 +28,7 @@
     "@types/react-dom": "latest",
     "@vitejs/plugin-react": "latest",
     "concurrently": "latest",
+    "drizzle-kit": "1.0.0-rc.6",
     "electron": "latest",
     "react": "latest",
     "react-dom": "latest",
@@ -33,5 +37,8 @@
     "wait-on": "latest"
   },
   "author": "Havril contributors",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "drizzle-orm": "1.0.0-rc.6"
+  }
 }

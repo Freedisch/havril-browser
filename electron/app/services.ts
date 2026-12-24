@@ -19,6 +19,7 @@ import { CredentialPrompts } from '../features/credentials/prompts';
 import { attachSecurityKeyPicker } from '../features/credentials/security-keys';
 import { CredentialSettingsStore } from '../features/credentials/settings';
 import { Downloads } from '../features/downloads';
+import { IdleTabs } from '../features/idle-tabs';
 import { MiniPlayer } from '../features/mini-player/mini-player';
 import { PermissionPrompts } from '../features/permissions';
 import { Spaces } from '../features/spaces';
@@ -53,7 +54,10 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     shell.window.webContents.send('browser:palette-command', 'settings');
   };
 
-  const permissions = new PermissionPrompts(publishState);
+  const permissions = new PermissionPrompts(publishState, () => {
+    if (shell.window.isDestroyed() || !shell.window.isFocused() || tabs.overlayOpen || palette.isOpen) return;
+    return tabs.focusedView()?.webContents;
+  });
   const credentialPrompts = new CredentialPrompts(publishState);
   const credentialSettings = new CredentialSettingsStore(db);
   const settings = () => credentialSettings.get();
@@ -82,6 +86,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
   const tabs = new TabManager(db, shell, zoom, sessions, publishState, {
     beforeShow: () => palette.dismiss(),
     spaceChanged: () => appearance.apply(),
+    pageCreated: (page) => permissions.watchPage(page),
     pageAdded: () => sidebar.raise(),
     shown: (tabId) => void miniPlayer.exit(tabId),
     hidden: (tabId) => void miniPlayer.request(tabId),
@@ -95,6 +100,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
   const palette = new PaletteOverlay(shell, db, tabs, appearance);
   const shortcuts = new Shortcuts(shell, tabs, palette, zoom, publishState, openSettings);
   const miniPlayer = new MiniPlayer(db, tabs, publishState);
+  const idleTabs = new IdleTabs(db, tabs, miniPlayer, permissions);
   const spaces = new Spaces(db, shell, tabs, sessions, permissions, appearance, publishState);
 
   function browserState(): BrowserState {
@@ -114,7 +120,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
 
   return {
     db, vault, shell, permissions, credentialPrompts, credentialSettings, credentialSettingsView, verifier, passkeys, passwords, credentials,
-    browserImports, credentialsChanged, openSettings, sessions, zoom, tabs, appearance, sidebar, palette, shortcuts, miniPlayer, spaces, browserState,
+    browserImports, credentialsChanged, openSettings, sessions, zoom, tabs, appearance, sidebar, palette, shortcuts, miniPlayer, idleTabs, spaces, browserState,
     publishState
   };
 }

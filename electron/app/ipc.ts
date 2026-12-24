@@ -160,7 +160,10 @@ export function registerIpc({
 
   // ---- Mini-player, permissions, downloads ----
   ipcMain.handle('browser:toggle-mini-player', () => miniPlayer.toggle());
-  ipcMain.handle('browser:respond-permission', (_event, id: string, allow: boolean) => permissions.respond(id, allow));
+  ipcMain.handle('browser:respond-permission', (event, id: string, allow: boolean) => {
+    fromShell(event);
+    permissions.respond(id, allow);
+  });
   ipcMain.handle('vault:respond-prompt', (event, id: string, answer: CredentialAnswer) => {
     fromShell(event);
     credentialPrompts.respond(id, answer);
@@ -216,8 +219,10 @@ export function registerIpc({
   ipcMain.on('browser:focus-page', () => tabs.focusPage());
   ipcMain.on('browser:set-overlay-open', (_event, open: boolean) => {
     tabs.setOverlayOpen(open);
-    if (tabs.overlayOpen) sidebar.close();
-    if (tabs.overlayOpen) shell.window.webContents.focus();
-    else tabs.focusedView()?.webContents.focus();
+    if (tabs.overlayOpen) {
+      permissions.denyPending();
+      sidebar.close();
+      shell.window.webContents.focus();
+    } else tabs.focusedView()?.webContents.focus();
   });
 }
