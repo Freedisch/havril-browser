@@ -2,6 +2,11 @@
 
 Havril's own code is MIT licensed (see [LICENSE](LICENSE)). It includes the following work by others.
 
+## Drizzle ORM
+
+Havril uses [Drizzle ORM](https://github.com/drizzle-team/drizzle-orm) by the Drizzle Team for local SQLite storage.
+The [Apache License, Version 2.0](licenses/Melon-Apache-2.0.txt) applies to Drizzle ORM.
+
 ## Melon
 
 Copyright 2026 The Melon Authors. <https://github.com/ybouane/melon>
