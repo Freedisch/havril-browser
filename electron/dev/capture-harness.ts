@@ -10,6 +10,7 @@ import type { StartupHooks } from '../app/window';
 import { NEW_TAB_URL, normalizeInput } from '../browser/new-tab-page';
 import { spacePartition } from '../browser/sessions';
 import { isolateBrowserImports, runCredentialChecks, runSettingsChecks } from './credentials-check';
+import { runLinkPreviewCheck } from './link-preview-check';
 
 export { captureVault } from './credentials-check';
 
@@ -335,6 +336,7 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     await runFullscreenCheck(services);
     await runHistorySwipeCheck(services);
     const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
+    await runLinkPreviewCheck(services, capturePath);
     await runCredentialChecks(services, capturePath);
     await runSettingsChecks(services, capturePath);
     // Last, because it unloads and closes the other tabs too.

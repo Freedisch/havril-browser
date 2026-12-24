@@ -1,6 +1,7 @@
 // Sandboxed preloads can only load Electron's own modules, so every other import here must be `import type`.
 import { contextBridge, ipcRenderer } from 'electron';
 import type { NorthstarAPI } from '../../shared/api';
+import type { PreviewData } from '../../shared/link-preview';
 import type { BrowserImportReport, CredentialAnswer, CredentialSettings } from '../../shared/credentials';
 import type { PaletteAction, PaletteCommand, PaletteData } from '../../shared/tab-palette';
 import type { SidebarRequest, SidebarUi } from '../../shared/sidebar-peek';
@@ -8,6 +9,13 @@ import type { SpaceTheme } from '../../shared/space-theme';
 import type { BrowserState, Space } from '../../shared/types';
 
 const api: NorthstarAPI = {
+  onPreview: callback => {
+    const handler = (_event: Electron.IpcRendererEvent, data: PreviewData | null) => callback(data);
+    ipcRenderer.on('browser:preview', handler);
+    ipcRenderer.send('browser:preview-ready');
+    return () => ipcRenderer.removeListener('browser:preview', handler);
+  },
+  previewAction: action => ipcRenderer.send('browser:preview-action', action),
   onNewTab: (callback: (data: PaletteData | null) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, data: PaletteData | null) => callback(data);
     ipcRenderer.on('browser:new-tab', handler);

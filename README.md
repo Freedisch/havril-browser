@@ -64,14 +64,14 @@ shared/      Code both processes use: data types, the window.northstar API, layo
 electron/    The main process.
   main.ts      App lifecycle only.
   app/         Startup and wiring: profile, menu, services.ts (creates and connects everything), window, IPC.
-  browser/     Window and pages: tabs and split view, overlays, zoom, shortcuts, appearance, Space sessions.
+  browser/     Window and pages: tabs and split view, link previews, overlays, zoom, shortcuts, appearance, Space sessions.
   features/    Mini-player, permissions, downloads, credentials (passwords, passkeys, security keys, imports), Spaces, Arc import.
   db/          Drizzle schemas, browser repositories and the credential vault. Each database can run without Electron.
   preload/     The bridges into Havril's renderers and into web pages.
   native/      keychain.c, the small Node-API module that reads other browsers' keys. scripts/build-native.mjs builds it.
   dev/         The `npm run capture` harness. Production code never imports it.
 drizzle/     Versioned SQLite migrations and schema snapshots for the browser and vault.
-src/         The renderer: shell/ (toolbar and dialogs), sidebar/, palette/ (⌘T), theme/, components/, styles/.
+src/         The renderer: shell/ (toolbar and dialogs), sidebar/, palette/ (⌘T), preview/ (links that open over the page), theme/, components/, styles/.
 ```
 
 Dependencies point one way: `app` → `features` → `browser` → `db` → `shared`. Each part receives what it needs from `app/services.ts` instead of reaching for globals. Tests sit beside the code they test, and `npm test` runs them all.

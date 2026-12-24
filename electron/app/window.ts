@@ -32,7 +32,7 @@ export async function createWindow(services: Services, hooks: StartupHooks = {})
   window.moveTop();
   app.focus({ steal: true });
   window.on('resize', () => {
-    if (tabs.pageFullscreen) tabs.layout();
+    if (tabs.pageFullscreen || tabs.preview.current) tabs.layout();
     palette.relayout();
     sidebar.relayout();
     publishState();
@@ -40,7 +40,8 @@ export async function createWindow(services: Services, hooks: StartupHooks = {})
   window.on('leave-full-screen', () => tabs.exitFullscreen());
   miniPlayer.watch(window);
   window.on('blur', () => permissions.denyPending());
-  shell.palette.webContents.on('focus', () => permissions.denyPending());
+  // A preview's own controls include the answer to its page's question.
+  shell.palette.webContents.on('focus', () => { if (!tabs.preview.current) permissions.denyPending(); });
   window.on('closed', () => {
     sidebar.reset();
     miniPlayer.stopWatching();

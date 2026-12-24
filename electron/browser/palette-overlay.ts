@@ -23,6 +23,7 @@ export class PaletteOverlay {
 
   show() {
     if (this.tabs.overlayOpen || this.open) return;
+    this.tabs.closePreview();
     this.open = true;
     this.layout();
     this.shell.window.contentView.addChildView(this.shell.palette);
