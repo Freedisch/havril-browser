@@ -7,6 +7,7 @@
 - Favorites, collapsible folders, drag-and-drop moves, and tab reordering
 - Two-page split view with focused-pane navigation and session restoration
 - Restoreable tab archive
+- Unloading of unused background tabs, and closing them into the archive after 12 hours
 - Tab context menus plus folder rename/delete operations
 - Per-space persistent Chromium sessions
 - SQLite-backed browser organization and session restoration

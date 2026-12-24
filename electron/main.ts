@@ -22,7 +22,7 @@ app.whenReady().then(async () => {
   const capture = process.env.NORTHSTAR_CAPTURE_PATH ? await import('./dev/capture-harness.js') : undefined;
   const vault = capture ? capture.captureVault() : new CredentialVault(credentialsPath(), keychainCipher());
   const services = createServices(new BrowserDatabase(databasePath()), vault);
-  const { spaces, zoom, miniPlayer, appearance, permissions, credentialPrompts, browserImports, openSettings } = services;
+  const { spaces, zoom, miniPlayer, idleTabs, appearance, permissions, credentialPrompts, browserImports, openSettings } = services;
   installAppMenu(openSettings);
   spaces.clearPendingData();
   zoom.restore();
@@ -37,6 +37,8 @@ app.whenReady().then(async () => {
 
   const hooks: StartupHooks = capture ? capture.captureHooks(services) : {};
   await createWindow(services, hooks);
+  // The capture run sweeps by itself, with a clock of its own.
+  if (!capture) idleTabs.start();
   // Reads other browsers' keychains, so never in the capture run. Waits so the window is up when macOS asks.
   if (!capture) setTimeout(() => void browserImports.atLaunch().catch((error) => console.error('Importing from other browsers failed', error)), 3000);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) void createWindow(services); });
