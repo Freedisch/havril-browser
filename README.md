@@ -47,6 +47,14 @@ npm run package:mac
 
 Each successful package installs the signed build at `/Applications/Havril.app`. Launch it from Applications or the Dock. If Havril is already running, quit and reopen it to use the update. The build uses an ad-hoc local signature. Distribution-grade signing and notarization require your own Apple Developer identity.
 
+## CI and releases
+
+Pull requests targeting `main` run unit tests and a production build, security scans, the macOS Electron capture tests, and Apple Silicon packaging. The package job skips local installation and uploads a ZIP and SHA-256 checksum. Failed browser checks upload their log and fixture screenshots.
+
+Each push to `main` runs the same four workflows. Once they pass, GitHub Actions publishes the verified ZIP and checksum with generated release notes and a tag pointing to the tested commit. The app is ad-hoc signed and has no Apple notarization.
+
+The release version takes its major and minor numbers from `package.json` and its patch number from the Release workflow run number. With `0.1.0` in the repository, the first two runs build `v0.1.1` and `v0.1.2`. Failed runs can leave gaps. Reruns keep the same version. Version changes happen only in the packaging job's checkout.
+
 ## Project structure
 
 ```
