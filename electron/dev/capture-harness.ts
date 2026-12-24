@@ -1,0 +1,275 @@
+import { app } from 'electron';
+import { writeFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import type { Services } from '../app/services';
+import type { StartupHooks } from '../app/window';
+import { NEW_TAB_URL, normalizeInput } from '../browser/new-tab-page';
+import { spacePartition } from '../browser/sessions';
+import { isolateBrowserImports, runCredentialChecks, runSettingsChecks } from './credentials-check';
+
+export { captureVault } from './credentials-check';
+
+/**
+ * `npm run capture` starts Havril with a throwaway profile, takes screenshots and drives the real shell through its
+ * main features. Any failed check throws, so the run fails. Production code never imports this file.
+ */
+export function captureHooks(services: Services): StartupHooks {
+  isolateBrowserImports(services);
+  let navigationRequest = '';
+  services.tabs.onNavigate = (target) => { navigationRequest = target; };
+  return {
+    beforeRestore: () => { if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1') seedFixtures(services); },
+    afterRestore: () => { setTimeout(() => void runChecks(services, () => navigationRequest), 750); }
+  };
+}
+
+/** Sample tabs, history, a download and a permission request, so every part of the sidebar has something to show. */
+function seedFixtures({ db, tabs, permissions }: Services) {
+  const spaceId = tabs.activeSpaceId;
+  if (db.listTabs().length === 0) {
+    const documentation = db.createTab(spaceId, NEW_TAB_URL);
+    db.updateTab(documentation.id, { title: 'Documentation', pinned: true });
+    const folder = db.createFolder(spaceId, 'Research');
+    const article = db.createTab(spaceId, NEW_TAB_URL);
+    db.updateTab(article.id, { title: 'Reading list' });
+    db.moveTab(article.id, folder.id);
+    const inbox = db.createTab(spaceId, NEW_TAB_URL);
+    db.updateTab(inbox.id, { title: 'Inbox' });
+  }
+  if (!db.listTabs().some((tab) => tab.spaceId === spaceId && tab.favorite)) {
+    const favorite = db.createTab(spaceId, NEW_TAB_URL);
+    db.updateTab(favorite.id, { title: 'Design', favorite: true });
+  }
+  const fixtureTab = db.listTabs().find((candidate) => candidate.spaceId === spaceId)!;
+  db.recordHistory(fixtureTab.id, 'https://havril.local/welcome', 'Havril welcome');
+  db.upsertDownload({
+    id: 'capture-download', url: 'https://havril.local/guide.pdf', filename: 'havril-guide.pdf',
+    path: join(app.getPath('downloads'), 'havril-guide.pdf'), state: 'completed', totalBytes: 1_572_864,
+    receivedBytes: 1_572_864, startedAt: Date.now(), updatedAt: Date.now()
+  });
+  permissions.showForCapture({
+    partition: spacePartition(spaceId),
+    request: { id: 'capture-permission', permission: 'microphone', origin: 'https://meet.example' },
+    callback: (allowed) => console.log('Permission diagnostic', { allowed })
+  });
+}
+
+async function runChecks(services: Services, navigationRequestOf: () => string) {
+  const { db, shell, tabs, miniPlayer } = services;
+  const diagnostics = await shell.window.webContents.executeJavaScript(`({
+    readyState: document.readyState,
+    rootChildren: document.querySelector('#root')?.childElementCount ?? -1,
+    hasAPI: typeof window.northstar !== 'undefined'
+  })`);
+  console.log('Capture diagnostics', diagnostics);
+  const image = await shell.window.webContents.capturePage();
+  await writeFile(process.env.NORTHSTAR_CAPTURE_PATH!, image.toPNG());
+  if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1') {
+    const sidebarScrollCheck = await shell.window.webContents.executeJavaScript(`(() => {
+      const sidebar = document.querySelector('.sidebar');
+      const scroller = document.querySelector('.sidebar-scroll');
+      if (!(sidebar instanceof HTMLElement) || !(scroller instanceof HTMLElement)) return { constrained: false, overflow: false, moved: false };
+      const previousScrollTop = scroller.scrollTop;
+      const probe = document.createElement('div');
+      probe.style.height = '3000px';
+      probe.style.flex = 'none';
+      probe.dataset.scrollProbe = 'true';
+      scroller.append(probe);
+      const constrained = sidebar.getBoundingClientRect().height <= innerHeight;
+      const overflow = scroller.scrollHeight > scroller.clientHeight;
+      scroller.scrollTop = 200;
+      const moved = scroller.scrollTop > 0;
+      probe.remove();
+      scroller.scrollTop = previousScrollTop;
+      return { constrained, overflow, moved };
+    })()`);
+    console.log('Sidebar scroll diagnostics', sidebarScrollCheck);
+    if (Object.values(sidebarScrollCheck).some((value) => !value)) throw new Error('Sidebar scroll runtime check failed');
+    const disclosuresWork = await shell.window.webContents.executeJavaScript(`(async () => {
+      for (const [id, otherId] of [['favorite-items', 'pinned-items'], ['pinned-items', 'favorite-items']]) {
+        const toggle = document.querySelector('button[aria-controls="' + id + '"]');
+        const items = document.getElementById(id);
+        const otherItems = document.getElementById(otherId);
+        if (!toggle || !items || !otherItems || toggle.getAttribute('aria-expanded') !== 'false' || items.checkVisibility() || otherItems.checkVisibility()) return false;
+        toggle.click();
+        await Promise.resolve();
+        if (toggle.getAttribute('aria-expanded') !== 'true' || !items.checkVisibility() || otherItems.checkVisibility()) return false;
+        toggle.click();
+        await Promise.resolve();
+        if (toggle.getAttribute('aria-expanded') !== 'false' || items.checkVisibility() || otherItems.checkVisibility()) return false;
+      }
+      return true;
+    })()`);
+    if (!disclosuresWork) throw new Error('Favorites and Pinned must start collapsed and toggle independently');
+    const commandTestInput = process.env.NORTHSTAR_NAVIGATION_CHECK_URL ?? 'example.com';
+    const expectedNavigation = normalizeInput(commandTestInput);
+    const commandInputCheck = await shell.window.webContents.executeJavaScript(`(async () => {
+      document.querySelector('.location-pill')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const input = document.querySelector('.command-bar input');
+      if (!(input instanceof HTMLInputElement)) return { open: false, focused: false, typed: false };
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(input, ${JSON.stringify(commandTestInput)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return { open: Boolean(document.querySelector('.command-bar')), focused: document.activeElement === input, typed: input.value === ${JSON.stringify(commandTestInput)} };
+    })()`);
+    const captureExtension = extname(process.env.NORTHSTAR_CAPTURE_PATH!);
+    const commandCapturePath = `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-command${captureExtension}`;
+    const pageVisible = tabs.activeView?.getVisible() === true;
+    const commandImage = await shell.window.webContents.capturePage();
+    await writeFile(commandCapturePath, commandImage.toPNG());
+    const commandClosed = await shell.window.webContents.executeJavaScript(`(async () => {
+      document.querySelector('.command-bar')?.requestSubmit();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return !document.querySelector('.command-bar');
+    })()`);
+    const navigationSubmitted = navigationRequestOf() === expectedNavigation;
+    let navigationLoaded = false;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (tabs.focusedView()?.webContents.getURL() === expectedNavigation) { navigationLoaded = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (navigationLoaded) {
+      const navigationImage = await shell.window.webContents.capturePage();
+      const navigationCapturePath = `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-navigation${captureExtension}`;
+      await writeFile(navigationCapturePath, navigationImage.toPNG());
+      const pageImage = await tabs.focusedView()!.webContents.capturePage();
+      const pageCapturePath = `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-page${captureExtension}`;
+      await writeFile(pageCapturePath, pageImage.toPNG());
+    }
+    await tabs.focusedView()?.webContents.loadURL(NEW_TAB_URL);
+    const miniPlayerFixtureReady = await tabs.focusedView()?.webContents.executeJavaScript(`(() => {
+      const video = document.createElement('video');
+      video.id = 'northstar-mini-player-fixture';
+      video.style.cssText = 'display:block;width:640px;height:360px';
+      Object.defineProperties(video, {
+        paused: { configurable: true, value: false },
+        ended: { configurable: true, value: false },
+        readyState: { configurable: true, value: HTMLMediaElement.HAVE_ENOUGH_DATA },
+        disablePictureInPicture: { configurable: true, value: false }
+      });
+      Object.defineProperty(document, 'pictureInPictureEnabled', { configurable: true, value: true });
+      Object.defineProperty(video, 'requestPictureInPicture', { configurable: true, value: async () => {
+        window.__northstarMiniPlayerRequested = true;
+        return video;
+      } });
+      document.body.append(video);
+      return video.getBoundingClientRect().width >= 120;
+    })()`);
+    const previousMiniPlayerEnabled = miniPlayer.enabled;
+    miniPlayer.enabled = true;
+    const miniPlayerRequested = await miniPlayer.request(tabs.activeTabId);
+    const miniPlayerScriptInvoked = await tabs.focusedView()?.webContents.executeJavaScript(`Boolean(window.__northstarMiniPlayerRequested)`);
+    if (tabs.activeTabId) miniPlayer.forget(tabs.activeTabId);
+    miniPlayer.enabled = previousMiniPlayerEnabled;
+    await tabs.focusedView()?.webContents.executeJavaScript(`(() => {
+      document.querySelector('#northstar-mini-player-fixture')?.remove();
+      delete window.__northstarMiniPlayerRequested;
+      delete document.pictureInPictureEnabled;
+    })()`);
+    console.log('Mini-player diagnostics', { fixtureReady: miniPlayerFixtureReady, requested: miniPlayerRequested, scriptInvoked: miniPlayerScriptInvoked });
+    if (!miniPlayerFixtureReady || !miniPlayerRequested || !miniPlayerScriptInvoked) throw new Error('Mini-player runtime check failed');
+    console.log('Command bar diagnostics', { ...commandInputCheck, pageVisible, submitted: navigationSubmitted, loaded: navigationLoaded, closed: commandClosed, pageRestored: !tabs.overlayOpen });
+    if (!commandInputCheck.open || !commandInputCheck.focused || !commandInputCheck.typed || !pageVisible || !navigationSubmitted || (process.env.NORTHSTAR_NAVIGATION_CHECK_URL && !navigationLoaded) || !commandClosed || tabs.overlayOpen) throw new Error('Command bar runtime check failed');
+    const organizationCheck = await shell.window.webContents.executeJavaScript(`(async () => {
+      const initial = await window.northstar.getState();
+      const folder = initial.folders.find((item) => item.spaceId === initial.activeSpaceId);
+      const rootTab = initial.tabs.find((tab) => tab.spaceId === initial.activeSpaceId && !tab.folderId && !tab.favorite);
+      if (!folder || !rootTab) return { moved: false, favorited: false, restored: false };
+      await window.northstar.moveTab(rootTab.id, folder.id);
+      const moved = (await window.northstar.getState()).tabs.find((tab) => tab.id === rootTab.id)?.folderId === folder.id;
+      await window.northstar.toggleFavorite(rootTab.id);
+      const favorited = (await window.northstar.getState()).tabs.find((tab) => tab.id === rootTab.id)?.favorite === true;
+      await window.northstar.toggleFavorite(rootTab.id);
+      await window.northstar.moveTab(rootTab.id, null);
+      if (rootTab.pinned !== folder.pinned) await window.northstar.togglePin(rootTab.id);
+      const restoredTab = (await window.northstar.getState()).tabs.find((tab) => tab.id === rootTab.id);
+      return { moved, favorited, restored: !restoredTab?.folderId && !restoredTab?.favorite };
+    })()`);
+    console.log('Organization diagnostics', organizationCheck);
+    if (!organizationCheck.moved || !organizationCheck.favorited || !organizationCheck.restored) throw new Error('Organization runtime check failed');
+    const dailyBrowserCheck = await shell.window.webContents.executeJavaScript(`(async () => {
+      const initial = await window.northstar.getState();
+      const checkZoom = async (direction, expected) => {
+        await window.northstar.setZoom(direction);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
+        const icon = document.querySelector('.sidebar-header .icon-button svg').getBoundingClientRect();
+        const page = document.querySelector('.web-content').getBoundingClientRect();
+        return (await window.northstar.getState()).zoomFactor === expected
+          && Math.abs(icon.width - 18 * expected) < 1
+          && Math.abs(sidebar.width - 292 * expected) < 1
+          && Math.abs(sidebar.height - innerHeight) < 1
+          && Math.abs(page.left - sidebar.right - 8) < 1;
+      };
+      await window.northstar.setZoom('reset');
+      const zoomed = await checkZoom('out', 0.9) && await checkZoom('reset', 1) && await checkZoom('in', 1.1);
+      const reset = await checkZoom('reset', 1);
+      await window.northstar.findInPage('Havril');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const findMatches = (await window.northstar.getState()).findResult?.matches ?? 0;
+      await window.northstar.stopFind();
+      if (initial.permissionRequest) await window.northstar.respondPermission(initial.permissionRequest.id, false);
+      return { history: initial.history.length, downloads: initial.downloads.length, zoomed, reset, findMatches, permissionResponded: Boolean(initial.permissionRequest) };
+    })()`);
+    console.log('Daily browser diagnostics', dailyBrowserCheck);
+    if (!dailyBrowserCheck.history || !dailyBrowserCheck.downloads || !dailyBrowserCheck.zoomed || !dailyBrowserCheck.reset || !dailyBrowserCheck.findMatches || !dailyBrowserCheck.permissionResponded) throw new Error('Daily browser runtime check failed');
+    const workspaceCheck = await shell.window.webContents.executeJavaScript(`(async () => {
+      const initial = await window.northstar.getState();
+      const splitTarget = initial.tabs.find((tab) => tab.spaceId === initial.activeSpaceId && tab.id !== initial.activeTabId);
+      if (!splitTarget || !initial.activeTabId) return { split: false, focused: false, closed: false, archived: false, restored: false, nested: false, renamed: false, promoted: false, deleted: false };
+      await window.northstar.openSplit(splitTarget.id);
+      const splitState = await window.northstar.getState();
+      const split = splitState.splitTabId === splitTarget.id;
+      const focused = splitState.focusedTabId === splitTarget.id;
+      await window.northstar.closeSplit();
+      const closed = !(await window.northstar.getState()).splitTabId;
+      await window.northstar.archiveTab(splitTarget.id);
+      const archived = (await window.northstar.getState()).archivedTabs.some((tab) => tab.id === splitTarget.id);
+      await window.northstar.restoreTab(splitTarget.id);
+      const restored = (await window.northstar.getState()).tabs.some((tab) => tab.id === splitTarget.id);
+      await window.northstar.createFolder('Runtime folder');
+      const folder = (await window.northstar.getState()).folders.find((candidate) => candidate.name === 'Runtime folder');
+      if (!folder) return { split, focused, closed, archived, restored, nested: false, renamed: false, promoted: false, deleted: false };
+      await window.northstar.createFolder('Runtime child folder', folder.id);
+      const childFolder = (await window.northstar.getState()).folders.find((candidate) => candidate.name === 'Runtime child folder');
+      const nested = childFolder?.parentId === folder.id;
+      await window.northstar.renameFolder(folder.id, 'Renamed runtime folder');
+      const renamed = (await window.northstar.getState()).folders.some((candidate) => candidate.id === folder.id && candidate.name === 'Renamed runtime folder');
+      await window.northstar.deleteFolder(folder.id);
+      const afterDelete = await window.northstar.getState();
+      const promoted = Boolean(childFolder) && !afterDelete.folders.find((candidate) => candidate.id === childFolder.id)?.parentId;
+      const deleted = !afterDelete.folders.some((candidate) => candidate.id === folder.id);
+      if (childFolder) await window.northstar.deleteFolder(childFolder.id);
+      return { split, focused, closed, archived, restored, nested, renamed, promoted, deleted };
+    })()`);
+    console.log('Workspace diagnostics', workspaceCheck);
+    if (Object.values(workspaceCheck).some((value) => !value)) throw new Error('Workspace runtime check failed');
+    if (!db.listSpaces().some((space) => space.name === 'Import hierarchy verification')) {
+      db.importArcSpaces([{ name: 'Import hierarchy verification', folders: [
+        { sourceId: 'import-folder', name: 'Imported folder', pinned: true, position: 1 },
+        { sourceId: 'import-nested-folder', name: 'Imported nested folder', parentSourceId: 'import-folder', pinned: true, position: 0 }
+      ], tabs: [
+        { title: 'Imported favorite', url: 'https://example.com/', pinned: false, favorite: true, position: 0, lastActiveAt: Date.now() },
+        { title: 'Imported folder tab', url: 'https://example.org/', pinned: true, favorite: false, folderSourceId: 'import-nested-folder', position: 0, lastActiveAt: Date.now() }
+      ] }]);
+    }
+    const importedSpace = db.listSpaces().find((space) => space.name === 'Import hierarchy verification');
+    const importedTabs = db.listTabs().filter((tab) => tab.spaceId === importedSpace?.id);
+    const importedFolder = db.listFolders().find((folder) => folder.spaceId === importedSpace?.id && folder.name === 'Imported folder');
+    const importedNestedFolder = db.listFolders().find((folder) => folder.spaceId === importedSpace?.id && folder.name === 'Imported nested folder');
+    const importCheck = {
+      favorite: importedTabs.some((tab) => tab.favorite),
+      nestedFolder: importedNestedFolder?.parentId === importedFolder?.id,
+      nestedTab: importedTabs.some((tab) => tab.folderId === importedNestedFolder?.id)
+    };
+    console.log('Import persistence diagnostics', importCheck);
+    if (Object.values(importCheck).some((value) => !value)) throw new Error('Import persistence check failed');
+    const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
+    await runCredentialChecks(services, capturePath);
+    await runSettingsChecks(services, capturePath);
+  }
+  if (process.env.NORTHSTAR_CAPTURE_AND_QUIT === '1') app.quit();
+}
