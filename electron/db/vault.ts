@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { loginMatch, type SavedLogin, type SavedPasskey } from '../../shared/credentials';
+import { openDatabase } from './connection';
+import { logins, neverSave, passkeys } from './schema/credentials';
 
 /** Seals secrets before they reach the disk. In the app, macOS Keychain holds the key (see features/credentials). */
 export interface SecretCipher {
@@ -43,81 +45,48 @@ export interface StoredPasskey extends SavedPasskey {
   backupState: boolean;
 }
 
-type Row = Record<string, string | number | null | Uint8Array>;
-const optionalText = (value: unknown) => typeof value === 'string' && value ? value : undefined;
-const optionalNumber = (value: unknown) => typeof value === 'number' ? value : undefined;
+// Only select metadata for lists and lookups. The encrypted blobs have dedicated accessors.
+const loginFields = {
+  id: logins.id, origin: logins.origin, username: logins.username, title: logins.title,
+  createdAt: logins.createdAt, updatedAt: logins.updatedAt, lastUsedAt: logins.lastUsedAt, source: logins.source
+};
 
-function toLogin(row: Row): SavedLogin {
-  return {
-    id: String(row.id), origin: String(row.origin), username: String(row.username), title: optionalText(row.title),
-    createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), lastUsedAt: optionalNumber(row.last_used_at), source: String(row.source)
-  };
+const passkeyFields = {
+  id: passkeys.id, rpId: passkeys.rpId, rpName: passkeys.rpName, userHandle: passkeys.userHandle,
+  userName: passkeys.userName, userDisplayName: passkeys.userDisplayName, algorithm: passkeys.algorithm,
+  signCount: passkeys.signCount, backupEligible: passkeys.backupEligible, backupState: passkeys.backupState,
+  createdAt: passkeys.createdAt, lastUsedAt: passkeys.lastUsedAt, source: passkeys.source
+};
+
+function toLogin(row: Pick<typeof logins.$inferSelect, keyof typeof loginFields>): SavedLogin {
+  return { ...row, title: row.title || undefined, lastUsedAt: row.lastUsedAt ?? undefined };
 }
 
-function toPasskey(row: Row): StoredPasskey {
+function toPasskey(row: Pick<typeof passkeys.$inferSelect, keyof typeof passkeyFields>): StoredPasskey {
   return {
-    id: String(row.id), rpId: String(row.rp_id), rpName: optionalText(row.rp_name), userName: String(row.user_name),
-    userDisplayName: optionalText(row.user_display_name), createdAt: Number(row.created_at), lastUsedAt: optionalNumber(row.last_used_at),
-    source: String(row.source), userHandle: String(row.user_handle), algorithm: Number(row.algorithm), signCount: Number(row.sign_count),
-    backupEligible: Boolean(row.backup_eligible), backupState: Boolean(row.backup_state)
+    ...row, rpName: row.rpName || undefined, userDisplayName: row.userDisplayName || undefined,
+    lastUsedAt: row.lastUsedAt ?? undefined
   };
 }
-
-const LOGIN_COLUMNS = 'id, origin, username, title, created_at, updated_at, last_used_at, source';
-const PASSKEY_COLUMNS = 'id, rp_id, rp_name, user_handle, user_name, user_display_name, algorithm, sign_count, backup_eligible, backup_state, created_at, last_used_at, source';
 
 /**
  * Saved passwords and passkeys. They live in their own SQLite file, apart from browsing data, and every password and
  * private key is sealed by the cipher before it is written. Names, sites and dates stay readable so lists need no key.
  */
 export class CredentialVault {
-  private db: DatabaseSync;
+  private readonly db;
 
   /** `filePath` can be `:memory:` for a throwaway vault. */
   constructor(filePath: string, private readonly cipher: SecretCipher) {
-    this.db = new DatabaseSync(filePath);
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS logins (
-        id TEXT PRIMARY KEY,
-        origin TEXT NOT NULL,
-        username TEXT NOT NULL,
-        password BLOB NOT NULL,
-        title TEXT,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        last_used_at INTEGER,
-        times_used INTEGER NOT NULL DEFAULT 0,
-        source TEXT NOT NULL,
-        UNIQUE (origin, username)
-      );
-      CREATE TABLE IF NOT EXISTS passkeys (
-        id TEXT PRIMARY KEY,
-        rp_id TEXT NOT NULL,
-        rp_name TEXT,
-        user_handle TEXT NOT NULL,
-        user_name TEXT NOT NULL,
-        user_display_name TEXT,
-        algorithm INTEGER NOT NULL,
-        private_key BLOB NOT NULL,
-        sign_count INTEGER NOT NULL DEFAULT 0,
-        backup_eligible INTEGER NOT NULL DEFAULT 1,
-        backup_state INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL,
-        last_used_at INTEGER,
-        source TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS passkeys_rp_id ON passkeys(rp_id);
-      CREATE TABLE IF NOT EXISTS never_save (origin TEXT PRIMARY KEY, added_at INTEGER NOT NULL);
-    `);
+    this.db = openDatabase(filePath, 'vault');
   }
 
-  close() { this.db.close(); }
+  close() { this.db.$client.close(); }
 
   // ---- Passwords -----------------------------------------------------------------------------------------------------
 
   listLogins(): SavedLogin[] {
-    return (this.db.prepare(`SELECT ${LOGIN_COLUMNS} FROM logins ORDER BY origin, username`).all() as Row[]).map(toLogin);
+    return this.db.select(loginFields).from(logins).orderBy(logins.origin, logins.username).all().map(toLogin);
   }
 
   /** Passwords a page at `pageOrigin` may be offered: its own first, then the rest of its site, most recently used first. */
@@ -131,34 +100,33 @@ export class CredentialVault {
   }
 
   login(id: string) {
-    const row = this.db.prepare(`SELECT ${LOGIN_COLUMNS} FROM logins WHERE id = ?`).get(id) as Row | undefined;
+    const row = this.db.select(loginFields).from(logins).where(eq(logins.id, id)).get();
     return row && toLogin(row);
   }
 
   findLogin(origin: string, username: string) {
-    const row = this.db.prepare(`SELECT ${LOGIN_COLUMNS} FROM logins WHERE origin = ? AND username = ?`).get(origin, username) as Row | undefined;
+    const row = this.db.select(loginFields).from(logins)
+      .where(and(eq(logins.origin, origin), eq(logins.username, username))).get();
     return row && toLogin(row);
   }
 
   async password(id: string) {
-    const row = this.db.prepare('SELECT password FROM logins WHERE id = ?').get(id) as { password: Uint8Array } | undefined;
+    const row = this.db.select({ password: logins.password }).from(logins).where(eq(logins.id, id)).get();
     if (!row) throw new Error('This password is no longer saved');
-    return this.cipher.decrypt(Buffer.from(row.password));
+    return this.cipher.decrypt(row.password);
   }
 
   /** Saves a password, replacing the one saved for the same site and username. */
   async saveLogin(login: { origin: string; username: string; password: string; title?: string; source: string }) {
     const sealed = await this.cipher.encrypt(login.password);
     const now = Date.now();
-    const existing = this.findLogin(login.origin, login.username);
-    if (existing) {
-      this.db.prepare('UPDATE logins SET password = ?, updated_at = ?, last_used_at = ? WHERE id = ?').run(sealed, now, now, existing.id);
-      return this.login(existing.id)!;
-    }
-    const id = randomUUID();
-    this.db.prepare(`INSERT INTO logins (id, origin, username, password, title, created_at, updated_at, last_used_at, source)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, login.origin, login.username, sealed, login.title ?? null, now, now, now, login.source);
-    return this.login(id)!;
+    const row = this.db.insert(logins).values({
+      id: randomUUID(), origin: login.origin, username: login.username, password: sealed, title: login.title,
+      createdAt: now, updatedAt: now, lastUsedAt: now, source: login.source
+    }).onConflictDoUpdate({
+      target: [logins.origin, logins.username], set: { password: sealed, updatedAt: now, lastUsedAt: now }
+    }).returning(loginFields).get();
+    return toLogin(row);
   }
 
   async updateLogin(id: string, changes: { username?: string; password?: string }) {
@@ -168,29 +136,30 @@ export class CredentialVault {
       throw new Error(`A password for “${changes.username}” is already saved for this site`);
     }
     const sealed = changes.password !== undefined ? await this.cipher.encrypt(changes.password) : undefined;
-    this.db.prepare('UPDATE logins SET username = COALESCE(?, username), password = COALESCE(?, password), updated_at = ? WHERE id = ?')
-      .run(changes.username ?? null, sealed ?? null, Date.now(), id);
+    this.db.update(logins).set({ username: changes.username, password: sealed, updatedAt: Date.now() })
+      .where(eq(logins.id, id)).run();
   }
 
   recordLoginUse(id: string) {
-    this.db.prepare('UPDATE logins SET last_used_at = ?, times_used = times_used + 1 WHERE id = ?').run(Date.now(), id);
+    this.db.update(logins).set({ lastUsedAt: Date.now(), timesUsed: sql`${logins.timesUsed} + 1` })
+      .where(eq(logins.id, id)).run();
   }
 
-  deleteLogin(id: string) { this.db.prepare('DELETE FROM logins WHERE id = ?').run(id); }
+  deleteLogin(id: string) { this.db.delete(logins).where(eq(logins.id, id)).run(); }
 
   /**
    * Adds imported passwords. A password Havril already has for the same site and username is replaced only by a newer
    * one, so importing twice changes nothing.
    */
-  async importLogins(logins: ImportedLogin[], source: string) {
+  async importLogins(imported: ImportedLogin[], source: string) {
     const newest = new Map<string, ImportedLogin>();
-    for (const login of logins) {
+    for (const login of imported) {
       const key = JSON.stringify([login.origin, login.username]);
       const seen = newest.get(key);
       if (!seen || (login.updatedAt ?? 0) > (seen.updatedAt ?? 0)) newest.set(key, login);
     }
     const writes: Array<{ login: ImportedLogin; existing?: SavedLogin; sealed: Buffer }> = [];
-    let unchanged = logins.length - newest.size;
+    let unchanged = imported.length - newest.size;
     for (const login of newest.values()) {
       const existing = this.findLogin(login.origin, login.username);
       if (existing) {
@@ -201,54 +170,60 @@ export class CredentialVault {
       }
       writes.push({ login, existing, sealed: await this.cipher.encrypt(login.password) });
     }
-    this.transaction(() => {
+    this.db.transaction((tx) => {
       const now = Date.now();
       for (const { login, existing, sealed } of writes) {
         if (existing) {
-          this.db.prepare('UPDATE logins SET password = ?, updated_at = ?, source = ? WHERE id = ?').run(sealed, login.updatedAt ?? now, source, existing.id);
+          tx.update(logins).set({ password: sealed, updatedAt: login.updatedAt ?? now, source })
+            .where(eq(logins.id, existing.id)).run();
         } else {
-          this.db.prepare(`INSERT INTO logins (id, origin, username, password, title, created_at, updated_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(randomUUID(), login.origin, login.username, sealed, login.title ?? null, login.createdAt ?? now, login.updatedAt ?? login.createdAt ?? now, source);
+          tx.insert(logins).values({
+            id: randomUUID(), origin: login.origin, username: login.username, password: sealed, title: login.title,
+            createdAt: login.createdAt ?? now, updatedAt: login.updatedAt ?? login.createdAt ?? now, source
+          }).run();
         }
       }
-    });
+    }, { behavior: 'immediate' });
     return { added: writes.length, unchanged };
   }
 
   // ---- Sites never to offer saving for -----------------------------------------------------------------------------
 
   neverSave(origin: string) {
-    this.db.prepare('INSERT INTO never_save (origin, added_at) VALUES (?, ?) ON CONFLICT(origin) DO NOTHING').run(origin, Date.now());
+    this.db.insert(neverSave).values({ origin, addedAt: Date.now() }).onConflictDoNothing({ target: neverSave.origin }).run();
   }
 
-  allowSave(origin: string) { this.db.prepare('DELETE FROM never_save WHERE origin = ?').run(origin); }
+  allowSave(origin: string) { this.db.delete(neverSave).where(eq(neverSave.origin, origin)).run(); }
 
-  isNeverSave(origin: string) { return Boolean(this.db.prepare('SELECT 1 FROM never_save WHERE origin = ?').get(origin)); }
+  isNeverSave(origin: string) {
+    return Boolean(this.db.select({ origin: neverSave.origin }).from(neverSave).where(eq(neverSave.origin, origin)).get());
+  }
 
   listNeverSave() {
-    return (this.db.prepare('SELECT origin FROM never_save ORDER BY origin').all() as Row[]).map((row) => String(row.origin));
+    return this.db.select({ origin: neverSave.origin }).from(neverSave).orderBy(neverSave.origin).all().map((row) => row.origin);
   }
 
   // ---- Passkeys ------------------------------------------------------------------------------------------------------
 
   listPasskeys(): StoredPasskey[] {
-    return (this.db.prepare(`SELECT ${PASSKEY_COLUMNS} FROM passkeys ORDER BY rp_id, user_name`).all() as Row[]).map(toPasskey);
+    return this.db.select(passkeyFields).from(passkeys).orderBy(passkeys.rpId, passkeys.userName).all().map(toPasskey);
   }
 
   passkeysFor(rpId: string): StoredPasskey[] {
-    return (this.db.prepare(`SELECT ${PASSKEY_COLUMNS} FROM passkeys WHERE rp_id = ? ORDER BY COALESCE(last_used_at, created_at) DESC`).all(rpId) as Row[]).map(toPasskey);
+    return this.db.select(passkeyFields).from(passkeys).where(eq(passkeys.rpId, rpId))
+      .orderBy(desc(sql`coalesce(${passkeys.lastUsedAt}, ${passkeys.createdAt})`)).all().map(toPasskey);
   }
 
   passkey(id: string) {
-    const row = this.db.prepare(`SELECT ${PASSKEY_COLUMNS} FROM passkeys WHERE id = ?`).get(id) as Row | undefined;
+    const row = this.db.select(passkeyFields).from(passkeys).where(eq(passkeys.id, id)).get();
     return row && toPasskey(row);
   }
 
   /** The passkey's private key, PKCS #8 DER. */
   async passkeyKey(id: string) {
-    const row = this.db.prepare('SELECT private_key FROM passkeys WHERE id = ?').get(id) as { private_key: Uint8Array } | undefined;
+    const row = this.db.select({ privateKey: passkeys.privateKey }).from(passkeys).where(eq(passkeys.id, id)).get();
     if (!row) throw new Error('This passkey is no longer saved');
-    return Buffer.from(await this.cipher.decrypt(Buffer.from(row.private_key)), 'base64');
+    return Buffer.from(await this.cipher.decrypt(row.privateKey), 'base64');
   }
 
   /**
@@ -258,59 +233,53 @@ export class CredentialVault {
   async addPasskey(passkey: { credentialId: Buffer; rpId: string; rpName?: string; userHandle: Buffer; userName: string; userDisplayName?: string; algorithm: number; privateKey: Buffer }) {
     const sealed = await this.cipher.encrypt(passkey.privateKey.toString('base64'));
     const now = Date.now();
-    this.transaction(() => {
-      this.db.prepare('DELETE FROM passkeys WHERE rp_id = ? AND user_handle = ?').run(passkey.rpId, passkey.userHandle.toString('base64url'));
-      this.db.prepare(`INSERT INTO passkeys (id, rp_id, rp_name, user_handle, user_name, user_display_name, algorithm, private_key, sign_count, backup_eligible, backup_state, created_at, last_used_at, source)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, 0, ?, ?, 'saved')`).run(
-        passkey.credentialId.toString('base64url'), passkey.rpId, passkey.rpName || null, passkey.userHandle.toString('base64url'),
-        passkey.userName, passkey.userDisplayName || null, passkey.algorithm, sealed, now, now);
-    });
+    const userHandle = passkey.userHandle.toString('base64url');
+    this.db.transaction((tx) => {
+      tx.delete(passkeys).where(and(eq(passkeys.rpId, passkey.rpId), eq(passkeys.userHandle, userHandle))).run();
+      tx.insert(passkeys).values({
+        id: passkey.credentialId.toString('base64url'), rpId: passkey.rpId, rpName: passkey.rpName || null,
+        userHandle, userName: passkey.userName, userDisplayName: passkey.userDisplayName || null,
+        algorithm: passkey.algorithm, privateKey: sealed, createdAt: now, lastUsedAt: now, source: 'saved'
+      }).run();
+    }, { behavior: 'immediate' });
   }
 
   hasPasskeyFor(rpId: string, userHandle: Buffer) {
-    return Boolean(this.db.prepare('SELECT 1 FROM passkeys WHERE rp_id = ? AND user_handle = ?').get(rpId, userHandle.toString('base64url')));
+    return Boolean(this.db.select({ id: passkeys.id }).from(passkeys)
+      .where(and(eq(passkeys.rpId, rpId), eq(passkeys.userHandle, userHandle.toString('base64url')))).get());
   }
 
   recordPasskeyUse(id: string, signCount: number) {
-    this.db.prepare('UPDATE passkeys SET sign_count = ?, last_used_at = ? WHERE id = ?').run(signCount, Date.now(), id);
+    this.db.update(passkeys).set({ signCount, lastUsedAt: Date.now() }).where(eq(passkeys.id, id)).run();
   }
 
-  deletePasskey(id: string) { this.db.prepare('DELETE FROM passkeys WHERE id = ?').run(id); }
+  deletePasskey(id: string) { this.db.delete(passkeys).where(eq(passkeys.id, id)).run(); }
 
   /**
    * Adds imported passkeys, skipping ones Havril already has. They came from a password manager that syncs them, so they
    * keep saying they are backed up: websites check that this never changes.
    */
-  async importPasskeys(passkeys: ImportedPasskey[], source: string) {
+  async importPasskeys(imported: ImportedPasskey[], source: string) {
     const writes: Array<{ passkey: ImportedPasskey; sealed: Buffer }> = [];
     const seen = new Set<string>();
     let unchanged = 0;
-    for (const passkey of passkeys) {
+    for (const passkey of imported) {
       const id = passkey.credentialId.toString('base64url');
       if (seen.has(id) || this.passkey(id)) { unchanged += 1; continue; }
       seen.add(id);
       writes.push({ passkey, sealed: await this.cipher.encrypt(passkey.privateKey.toString('base64')) });
     }
-    this.transaction(() => {
+    this.db.transaction((tx) => {
       const now = Date.now();
       for (const { passkey, sealed } of writes) {
-        this.db.prepare(`INSERT INTO passkeys (id, rp_id, rp_name, user_handle, user_name, user_display_name, algorithm, private_key, sign_count, backup_eligible, backup_state, created_at, source)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)`).run(
-          passkey.credentialId.toString('base64url'), passkey.rpId, passkey.rpName || null, passkey.userHandle.toString('base64url'),
-          passkey.userName, passkey.userDisplayName || null, passkey.algorithm, sealed, passkey.signCount, passkey.createdAt ?? now, source);
+        tx.insert(passkeys).values({
+          id: passkey.credentialId.toString('base64url'), rpId: passkey.rpId, rpName: passkey.rpName || null,
+          userHandle: passkey.userHandle.toString('base64url'), userName: passkey.userName,
+          userDisplayName: passkey.userDisplayName || null, algorithm: passkey.algorithm, privateKey: sealed,
+          signCount: passkey.signCount, backupState: true, createdAt: passkey.createdAt ?? now, source
+        }).run();
       }
-    });
+    }, { behavior: 'immediate' });
     return { added: writes.length, unchanged };
-  }
-
-  private transaction(work: () => void) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      work();
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
   }
 }

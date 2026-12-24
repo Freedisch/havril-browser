@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { CredentialVault, type SecretCipher } from './vault';
 
@@ -129,4 +130,60 @@ test('sites can be set never to offer saving', () => {
   assert.deepEqual(vault.listNeverSave(), ['https://bank.example']);
   vault.allowSave('https://bank.example');
   assert.ok(!vault.isNeverSave('https://bank.example'));
+});
+
+test('the vault adopts existing encrypted logins without opening or rewriting them', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'havril-vault-upgrade-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'credentials.sqlite');
+  const cipher = testCipher();
+  const sealed = await cipher.encrypt('existing-secret');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE logins (
+    id TEXT PRIMARY KEY, origin TEXT NOT NULL, username TEXT NOT NULL, password BLOB NOT NULL,
+    title TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_used_at INTEGER,
+    times_used INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, UNIQUE (origin, username)
+  )`);
+  old.prepare("INSERT INTO logins VALUES ('old', 'https://example.org', 'ada', ?, NULL, 10, 20, NULL, 0, 'Arc')").run(sealed);
+  old.close();
+
+  const locked = new CredentialVault(file, {
+    encrypt: async () => assert.fail('Unexpected encryption'),
+    decrypt: async () => assert.fail('Unexpected decryption')
+  });
+  const [metadata] = locked.listLogins();
+  assert.equal(metadata.id, 'old');
+  assert.equal('password' in metadata, false);
+  locked.close();
+
+  const check = new DatabaseSync(file, { readOnly: true });
+  const blob = check.prepare("SELECT password FROM logins WHERE id = 'old'").get()?.password;
+  assert.ok(blob instanceof Uint8Array);
+  assert.deepEqual(Buffer.from(blob), sealed);
+  assert.equal(check.prepare("SELECT name FROM sqlite_master WHERE name = 'tabs'").get(), undefined);
+  check.close();
+
+  const reopened = new CredentialVault(file, cipher);
+  assert.equal(await reopened.password('old'), 'existing-secret');
+  const saved = await reopened.saveLogin({ origin: metadata.origin, username: metadata.username, password: 'new', source: 'saved' });
+  assert.equal(saved.id, 'old');
+  assert.equal(saved.source, 'Arc');
+  assert.equal(await reopened.password('old'), 'new');
+  reopened.close();
+});
+
+test('a failed replacement keeps the previous passkey and its encrypted key', async () => {
+  const vault = new CredentialVault(':memory:', testCipher());
+  const original = {
+    rpId: 'example.org', userHandle: Buffer.from('account'), userName: 'ada', algorithm: -7,
+    credentialId: Buffer.from('original'), privateKey: Buffer.from('secret')
+  };
+  const collision = { ...original, rpId: 'other.example', credentialId: Buffer.from('other') };
+  await vault.addPasskey(original);
+  await vault.addPasskey(collision);
+  await assert.rejects(vault.addPasskey({ ...original, credentialId: collision.credentialId }));
+  const [metadata] = vault.passkeysFor(original.rpId);
+  assert.equal('privateKey' in metadata, false);
+  assert.deepEqual(await vault.passkeyKey(metadata.id), original.privateKey);
+  vault.close();
 });

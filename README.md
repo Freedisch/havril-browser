@@ -57,14 +57,25 @@ electron/    The main process.
   app/         Startup and wiring: profile, menu, services.ts (creates and connects everything), window, IPC.
   browser/     Window and pages: tabs and split view, overlays, zoom, shortcuts, appearance, Space sessions.
   features/    Mini-player, permissions, downloads, credentials (passwords, passkeys, security keys, imports), Spaces, Arc import.
-  db/          SQLite storage, and the credential vault. Each receives its file path, so it can run without Electron.
+  db/          Drizzle schemas, browser repositories and the credential vault. Each database can run without Electron.
   preload/     The bridges into Havril's renderers and into web pages.
   native/      keychain.c, the small Node-API module that reads other browsers' keys. scripts/build-native.mjs builds it.
   dev/         The `npm run capture` harness. Production code never imports it.
+drizzle/     Versioned SQLite migrations and schema snapshots for the browser and vault.
 src/         The renderer: shell/ (toolbar and dialogs), sidebar/, palette/ (⌘T), theme/, components/, styles/.
 ```
 
 Dependencies point one way: `app` → `features` → `browser` → `db` → `shared`. Each part receives what it needs from `app/services.ts` instead of reaching for globals. Tests sit beside the code they test, and `npm test` runs them all.
+
+## Database changes
+
+Havril uses Drizzle ORM with the synchronous `node:sqlite` driver. Use Node 24 for development. The browser and credential vault each apply their own migrations when opened. Existing profiles upgrade in place. The first migration in each directory uses `IF NOT EXISTS` so it can adopt existing tables. `electron/db/connection.ts` handles missing columns in older browser profiles before that migration runs.
+
+1. Edit the browser tables in `electron/db/schema/browser/` or the vault tables in `electron/db/schema/credentials.ts`.
+2. Run `npm run db:generate` and review the generated SQL, especially any table rebuilds. Commit the new migration and snapshot together. Leave previously released migrations unchanged.
+3. Run `npm test` to check fresh databases, legacy profiles and credential handling.
+
+Drizzle Kit runs only during development. The app reads the SQL files from `drizzle/` beside `dist-electron/`. The Chromium importer uses SQLite directly to read a copy of another browser's database, whose schema varies by version.
 
 ## Design
 
