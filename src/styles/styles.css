@@ -164,8 +164,6 @@ button.section-label:hover { color: var(--ink); }
 
 .permission-card { flex: none; margin: 8px 0; padding: 12px; }
 .permission-title { display: flex; align-items: center; gap: 9px; font-weight: 700; }
-/* "microphone" reads as a name in the question. */
-.permission-title span { text-transform: capitalize; }
 .permission-card p { margin-top: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .permission-card small { display: block; color: var(--muted); font-size: var(--text-sm); }
 .permission-card > div:last-child { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 12px; }
@@ -257,7 +255,6 @@ dialog::backdrop { background: rgb(0 0 0 / 40%); }
 }
 
 /* Passwords and passkeys */
-.credential-card .permission-title span { text-transform: none; }
 .credential-card p b { font-weight: 650; }
 /* More specific than .permission-card's two-button row. */
 .permission-card.credential-card > .card-actions { display: flex; gap: 6px; margin-top: 12px; }

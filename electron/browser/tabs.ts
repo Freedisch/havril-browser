@@ -18,6 +18,8 @@ export interface TabHooks {
   beforeShow(): void;
   /** The active Space changed. */
   spaceChanged(): void;
+  /** A tab has a fresh page, before its first navigation. */
+  pageCreated(contents: WebContents): void;
   /** A page view was added on top of the window's views. */
   pageAdded(): void;
   /** A tab became visible. */
@@ -355,6 +357,7 @@ export class TabManager {
     // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
     const view = new WebContentsView({ webPreferences: { partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegrationInSubFrames: true } });
     const contents = view.webContents;
+    this.hooks.pageCreated(contents);
     contents.setZoomFactor(this.zoom.factor);
     const url = restoredTabURL(tab.url);
     const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#ffffff');
