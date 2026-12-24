@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { systemPreferences, WebContentsView, type NavigationEntry, type Session, type WebContents } from 'electron';
 import { PAGE_RADIUS, SPLIT_GAP } from '../../shared/layout';
 import type { ContentBounds } from '../../shared/api';
@@ -5,6 +6,7 @@ import { sidewaysSwipe } from '../../shared/swipe';
 import type { BrowserTab, FindResult } from '../../shared/types';
 import { PAGE_PRELOAD } from '../paths';
 import type { BrowserDatabase } from '../db/database';
+import { LinkClick, type LinkPreview } from './link-preview';
 import { NEW_TAB_URL, normalizeInput, restoredTabURL } from './new-tab-page';
 import type { PageZoom } from './page-zoom';
 import { spacePartition, type SpaceSessions } from './sessions';
@@ -16,6 +18,8 @@ import type { Shell } from './shell';
 export interface TabHooks {
   /** Another tab is about to take the page area. */
   beforeShow(): void;
+  /** A clicked link is about to cover the page area. */
+  beforePreview(): void;
   /** The active Space changed. */
   spaceChanged(): void;
   /** A tab has a fresh page, before its first navigation. */
@@ -42,6 +46,8 @@ interface UnloadedPage {
   index: number;
   entries: NavigationEntry[];
 }
+
+type Page = Pick<BrowserTab, 'id' | 'spaceId' | 'url'>;
 
 /**
  * The open pages: one native view per loaded tab, the active tab, the optional split tab and the one with focus. Only this
@@ -74,6 +80,7 @@ export class TabManager {
     private readonly shell: Shell,
     private readonly zoom: PageZoom,
     private readonly sessions: SpaceSessions,
+    readonly preview: LinkPreview,
     private readonly publish: () => void,
     private readonly hooks: TabHooks
   ) {}
@@ -96,6 +103,7 @@ export class TabManager {
   noteFocus(tabId: string) { this.focusedId = tabId; }
 
   focusedView() {
+    if (this.preview.current) return this.preview.current.view;
     return this.focusedId ? this.views.get(this.focusedId) : this.activePage;
   }
 
@@ -114,6 +122,7 @@ export class TabManager {
   }
 
   setOverlayOpen(open: boolean) {
+    if (open) this.closePreview();
     this.overlay = Boolean(open);
     if (open) this.exitFullscreen();
     this.layout();
@@ -135,6 +144,7 @@ export class TabManager {
       fullscreen.view.setBorderRadius(0);
       return;
     }
+    this.preview.relayout();
     if (!splitPage) {
       activePage.setBounds(bounds);
       activePage.setBorderRadius(PAGE_RADIUS);
@@ -175,12 +185,43 @@ export class TabManager {
     ]).catch(() => undefined); // The tab may have closed or navigated.
   }
 
+  // ---- Link preview ------------------------------------------------------------------------------------------------
+
+  closePreview() {
+    const preview = this.preview.take();
+    if (!preview) return;
+    this.leaveFullscreen(preview.view);
+    this.views.delete(preview.id);
+    this.hooks.forget(preview.id);
+    preview.view.webContents?.close();
+    this.focusPage();
+    this.publish();
+  }
+
+  /** A link that turned into a download leaves its preview with no page to show. */
+  closeEmptyPreview(contents: WebContents) {
+    if (this.preview.current?.view.webContents === contents && !contents.getURL()) this.closePreview();
+  }
+
+  keepPreview() {
+    const preview = this.preview.take();
+    if (!preview) return;
+    const { view, id, spaceId, favicon } = preview;
+    this.leaveFullscreen(view);
+    // The existing page keeps its Chromium history, scroll position and any unsent form data.
+    const url = view.webContents.getURL() || preview.url;
+    this.db.createTab(spaceId, url, id);
+    this.db.updateTab(id, { title: view.webContents.getTitle() || url, favicon });
+    this.show(id);
+  }
+
   // ---- Showing tabs -------------------------------------------------------------------------------------------------
 
   show(tabId: string) {
     this.hooks.beforeShow();
     const tab = this.db.listTabs().find((candidate) => candidate.id === tabId);
     if (!tab) return;
+    this.closePreview();
     if (tabId !== this.focusedId) this.exitFullscreen();
     if (tab.id === this.splitId && this.splitPage) {
       this.hooks.shown(tab.id);
@@ -227,6 +268,7 @@ export class TabManager {
   openSplit(tabId: string) {
     const tab = this.db.listTabs().find((candidate) => candidate.id === tabId && candidate.spaceId === this.spaceId);
     if (!tab || tab.id === this.activeId) return;
+    this.closePreview();
     this.exitFullscreen();
     if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
     this.noteSplitLeft();
@@ -243,6 +285,7 @@ export class TabManager {
   }
 
   closeSplit() {
+    this.closePreview();
     this.exitFullscreen();
     if (this.splitPage) {
       this.hooks.hidden(this.splitId);
@@ -298,6 +341,8 @@ export class TabManager {
   }
 
   private remove(tabId: string, archive: boolean) {
+    if (this.preview.current?.id === tabId) return this.closePreview();
+    if (tabId === this.activeId || tabId === this.splitId) this.closePreview();
     this.unloaded.delete(tabId);
     const view = this.views.get(tabId);
     const openerId = view && this.openers.get(view);
@@ -349,6 +394,7 @@ export class TabManager {
   /** Closes every page of a deleted Space. `detach` also clears the page area, when another Space takes over. */
   closeSpace(spaceSession: Session, detach: boolean) {
     if (detach) {
+      this.closePreview();
       if (this.fullscreen) this.leaveFullscreen(this.fullscreen.view);
       if (this.activePage) this.shell.window.contentView.removeChildView(this.activePage);
       if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
@@ -366,6 +412,7 @@ export class TabManager {
 
   /** The window closed: forget what was showing. Call `closeAll` once the overlays are gone too. */
   detach() {
+    this.preview.take();
     this.fullscreen = undefined;
     this.activePage = this.splitPage = undefined;
     this.activeId = this.splitId = this.focusedId = undefined;
@@ -442,7 +489,7 @@ export class TabManager {
 
   // ---- Page views ---------------------------------------------------------------------------------------------------
 
-  private createView(tab: BrowserTab, popup?: WebContentsView): WebContentsView {
+  private createView(tab: Page, popup?: WebContentsView): WebContentsView {
     const partition = spacePartition(tab.spaceId);
     // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
     const webPreferences = {
@@ -460,8 +507,18 @@ export class TabManager {
     let returning = Boolean(unloaded?.entries.length);
     const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#ffffff');
     setPageBackground(url);
-    contents.setWindowOpenHandler(({ url }) => {
+    const link = new LinkClick();
+    contents.ipc.on('browser:link-click', (_event, target: unknown) => link.remember(target));
+    contents.on('did-navigate', () => link.remember(undefined));
+    contents.setWindowOpenHandler(details => {
+      const { url } = details;
+      const previewLink = link.matches(details) && view === this.focusedView() && contents.isFocused() && !this.overlay;
       if (url !== 'about:blank' && !/^https?:\/\//i.test(url)) return { action: 'deny' };
+      if (previewLink && this.preview.current?.view === view) {
+        // Keep following links in the same preview. Back returns to the previous destination.
+        void contents.loadURL(url, { httpReferrer: details.referrer }).catch(() => undefined);
+        return { action: 'deny' };
+      }
       // Adopt Chromium's child in a tab. Loading the URL ourselves loses window.opener, form POSTs and the handle
       // a sign-in page needs to navigate an initially blank popup and receive its result.
       return {
@@ -469,10 +526,16 @@ export class TabManager {
         outlivesOpener: true,
         overrideBrowserWindowOptions: { webPreferences },
         createWindow: (options) => {
-          const child = this.db.createTab(tab.spaceId, url);
+          // A sign-in popup needs a live opener even when launched from the preview.
+          if (this.preview.current?.view === view) this.keepPreview();
+          const child = previewLink ? { id: randomUUID(), spaceId: tab.spaceId, url } : this.db.createTab(tab.spaceId, url);
           const page = this.createView(child, new WebContentsView(options));
           this.openers.set(page, tab.id);
-          this.show(child.id);
+          if (previewLink) {
+            this.exitFullscreen();
+            this.hooks.beforePreview();
+            this.preview.show({ ...child, view: page });
+          } else this.show(child.id);
           return page.webContents;
         }
       };
@@ -482,7 +545,12 @@ export class TabManager {
     contents.on('enter-html-full-screen', () => this.enterFullscreen(view));
     contents.on('leave-html-full-screen', () => this.leaveFullscreen(view));
     contents.on('render-process-gone', () => this.leaveFullscreen(view));
-    contents.on('focus', () => { this.focusedId = tab.id; this.found = undefined; this.publish(); });
+    contents.on('focus', () => {
+      // A detached page can finish loading and focus an input after its replacement is already visible.
+      if (!this.preview.current && (view === this.activePage || view === this.splitPage)) this.focusedId = tab.id;
+      this.found = undefined;
+      this.publish();
+    });
     contents.on('page-title-updated', (event) => { event.preventDefault(); this.updateTabFromView(tab, view); });
     contents.on('zoom-changed', (_event, direction) => this.zoom.change(direction));
     contents.on('did-navigate', (_event, target) => {
@@ -498,6 +566,10 @@ export class TabManager {
     contents.on('did-start-loading', () => this.publish());
     contents.on('did-stop-loading', () => this.publish());
     contents.on('page-favicon-updated', (_event, favicons) => {
+      if (this.preview.current?.view === view) {
+        this.preview.current.favicon = favicons[0];
+        return;
+      }
       this.db.updateTab(tab.id, { favicon: favicons[0] }); this.publish();
     });
     contents.on('found-in-page', (_event, result) => {
@@ -520,15 +592,15 @@ export class TabManager {
     return view;
   }
 
-  private updateTabFromView(tab: BrowserTab, view: WebContentsView) {
+  private updateTabFromView(tab: Page, view: WebContentsView) {
     const url = view.webContents.getURL();
     const title = view.webContents.getTitle() || (url === NEW_TAB_URL ? 'New Tab' : url);
-    this.db.updateTab(tab.id, { url, title });
+    if (this.preview.current?.view !== view) this.db.updateTab(tab.id, { url, title });
     this.db.updateLatestHistoryTitle(tab.id, url, title);
     this.publish();
   }
 
-  private recordVisit(tab: BrowserTab, view: WebContentsView) {
+  private recordVisit(tab: Page, view: WebContentsView) {
     this.updateTabFromView(tab, view);
     const url = view.webContents.getURL();
     this.db.recordHistory(tab.id, url, view.webContents.getTitle() || url);

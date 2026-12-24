@@ -12,11 +12,11 @@ export function listTabs(db: NodeSQLiteDatabase, archived: boolean): BrowserTab[
     .map((row) => ({ ...row, favicon: row.favicon || undefined, folderId: row.folderId || undefined }));
 }
 
-export function createTab(db: NodeSQLiteDatabase, spaceId: string, url: string): BrowserTab {
+export function createTab(db: NodeSQLiteDatabase, spaceId: string, url: string, id: string = randomUUID()): BrowserTab {
   const position = db.$count(tabs, and(eq(tabs.spaceId, spaceId), eq(tabs.archived, false))).sync();
   const now = Date.now();
   const tab = {
-    id: randomUUID(), spaceId, title: 'New Tab', url, pinned: false, favorite: false,
+    id, spaceId, title: 'New Tab', url, pinned: false, favorite: false,
     position, createdAt: now, lastActiveAt: now, archived: false
   };
   db.insert(tabs).values(tab).run();

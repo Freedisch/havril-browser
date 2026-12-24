@@ -2,6 +2,13 @@
 // only load Electron's own modules, so everything this file needs is in it.
 import { contextBridge, ipcRenderer } from 'electron';
 
+// Let Chromium decide if the click opens a window. A normal navigation or a cancelled click stays with the site.
+window.addEventListener('click', event => {
+  if (!event.isTrusted || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.composedPath().find(node => node instanceof HTMLAnchorElement || node instanceof HTMLAreaElement);
+  if (link && link.hasAttribute('href') && !link.hasAttribute('download')) ipcRenderer.send('browser:link-click', link.href);
+}, true);
+
 // ---- Mini-player ------------------------------------------------------------------------------------------------------
 
 if (process.isMainFrame) {
