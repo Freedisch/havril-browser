@@ -18,7 +18,16 @@ export function captureHooks(services: Services): StartupHooks {
   let navigationRequest = '';
   services.tabs.onNavigate = (target) => { navigationRequest = target; };
   return {
-    beforeRestore: () => { if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1') seedFixtures(services); },
+    beforeRestore: async () => {
+      if (process.env.NORTHSTAR_CAPTURE_FIXTURE !== '1') return;
+      // The sample permission request opens the sidebar, so look first.
+      const sidebarHidden = await services.shell.window.webContents.executeJavaScript(`(async () => {
+        while (!document.querySelector('#browser-sidebar')) await new Promise((resolve) => setTimeout(resolve, 20));
+        return document.querySelector('#browser-sidebar').hidden;
+      })()`);
+      if (!sidebarHidden) throw new Error('The sidebar must start hidden');
+      seedFixtures(services);
+    },
     afterRestore: () => { setTimeout(() => void runChecks(services, () => navigationRequest), 750); }
   };
 }

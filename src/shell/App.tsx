@@ -22,7 +22,7 @@ export function App() {
   const [command, setCommand] = useState('');
   const [notice, setNotice] = useState('');
   const [ui, updateUi] = useSidebarUi();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findText, setFindText] = useState('');
   const commandRef = useRef<HTMLInputElement>(null);
