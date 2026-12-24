@@ -49,6 +49,7 @@ interface UnloadedPage {
  */
 export class TabManager {
   private readonly views = new Map<string, WebContentsView>();
+  private readonly openers = new WeakMap<WebContentsView, string>();
   /** Never saved to disk, because form text can be private. After a restart these tabs load their address. */
   private readonly unloaded = new Map<string, UnloadedPage>();
   private spaceId = '';
@@ -259,11 +260,13 @@ export class TabManager {
   private remove(tabId: string, archive: boolean) {
     this.unloaded.delete(tabId);
     const view = this.views.get(tabId);
+    const openerId = view && this.openers.get(view);
     if (view) {
       this.hooks.closing(tabId);
       if (view === this.activePage || view === this.splitPage) this.shell.window.contentView.removeChildView(view);
-      view.webContents.close();
       this.views.delete(tabId);
+      // Electron clears the view's webContents before reporting a script-initiated close.
+      view.webContents?.close();
     }
     archive ? this.db.archiveTab(tabId) : this.db.closeTab(tabId);
     if (tabId === this.splitId) {
@@ -277,6 +280,13 @@ export class TabManager {
       return;
     }
     if (tabId === this.activeId) {
+      this.activePage = undefined;
+      this.activeId = undefined;
+      this.focusedId = undefined;
+      if (openerId && openerId !== this.splitId && (this.views.has(openerId) || this.unloaded.has(openerId))) {
+        this.show(openerId);
+        return;
+      }
       if (this.splitPage && this.splitId) {
         this.activePage = this.splitPage;
         this.activeId = this.splitId;
@@ -290,9 +300,6 @@ export class TabManager {
         this.publish();
         return;
       }
-      this.activePage = undefined;
-      this.activeId = undefined;
-      this.focusedId = undefined;
       const next = this.db.listTabs().find((tab) => tab.spaceId === this.spaceId);
       next ? this.show(next.id) : this.create();
     } else this.publish();
@@ -325,10 +332,10 @@ export class TabManager {
 
   closeAll() {
     for (const [tabId, view] of this.views) {
+      this.views.delete(tabId);
       this.hooks.forget(tabId);
       if (!view.webContents.isDestroyed()) view.webContents.close();
     }
-    this.views.clear();
   }
 
   // ---- The focused page ---------------------------------------------------------------------------------------------
@@ -392,10 +399,13 @@ export class TabManager {
 
   // ---- Page views ---------------------------------------------------------------------------------------------------
 
-  private createView(tab: BrowserTab) {
+  private createView(tab: BrowserTab, popup?: WebContentsView): WebContentsView {
     const partition = spacePartition(tab.spaceId);
     // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
-    const view = new WebContentsView({ webPreferences: { partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegrationInSubFrames: true } });
+    const webPreferences = {
+      partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true
+    };
+    const view = popup ?? new WebContentsView({ webPreferences });
     const contents = view.webContents;
     this.hooks.pageCreated(contents);
     contents.setZoomFactor(this.zoom.factor);
@@ -406,8 +416,21 @@ export class TabManager {
     const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#ffffff');
     setPageBackground(url);
     contents.setWindowOpenHandler(({ url }) => {
-      void this.create(url);
-      return { action: 'deny' };
+      if (url !== 'about:blank' && !/^https?:\/\//i.test(url)) return { action: 'deny' };
+      // Adopt Chromium's child in a tab. Loading the URL ourselves loses window.opener, form POSTs and the handle
+      // a sign-in page needs to navigate an initially blank popup and receive its result.
+      return {
+        action: 'allow',
+        outlivesOpener: true,
+        overrideBrowserWindowOptions: { webPreferences },
+        createWindow: (options) => {
+          const child = this.db.createTab(tab.spaceId, url);
+          const page = this.createView(child, new WebContentsView(options));
+          this.openers.set(page, tab.id);
+          this.show(child.id);
+          return page.webContents;
+        }
+      };
     });
     contents.on('before-input-event', (event, input) => this.hooks.input(event, input, tab.id));
     contents.on('before-mouse-event', (event, mouse) => this.hooks.mouse(event, mouse));
@@ -434,11 +457,17 @@ export class TabManager {
       this.found = { activeMatchOrdinal: result.activeMatchOrdinal, matches: result.matches };
       this.publish();
     });
-    contents.on('destroyed', () => this.hooks.forget(tab.id));
+    contents.on('destroyed', () => {
+      this.hooks.forget(tab.id);
+      // window.close() destroys the page itself. Browser-initiated closes have already removed it from the map.
+      if (popup && this.views.get(tab.id) === view && !this.shell.window.isDestroyed()) this.close(tab.id);
+    });
     this.sessions.ensure(partition);
     this.views.set(tab.id, view);
-    const loading = unloaded?.entries.length ? contents.navigationHistory.restore(unloaded) : contents.loadURL(url);
-    void loading.catch(() => undefined);
+    if (!popup) {
+      const loading = unloaded?.entries.length ? contents.navigationHistory.restore(unloaded) : contents.loadURL(url);
+      void loading.catch(() => undefined);
+    }
     return view;
   }
 
