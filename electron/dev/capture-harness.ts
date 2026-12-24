@@ -273,6 +273,27 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     })()`);
     console.log('Workspace diagnostics', workspaceCheck);
     if (Object.values(workspaceCheck).some((value) => !value)) throw new Error('Workspace runtime check failed');
+    const closing = db.createTab(tabs.activeSpaceId, NEW_TAB_URL);
+    db.updateTab(closing.id, { title: 'Close me' });
+    services.publishState();
+    const closeButton = `document.querySelector('.tab-row[data-motion="${closing.id}"] > .tab-actions')`;
+    const closeButtonShown = await shell.window.webContents.executeJavaScript(`(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      ${closeButton}?.focus();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return ${closeButton}?.title === 'Close tab' && getComputedStyle(${closeButton}).opacity === '1';
+    })()`);
+    const closeButtonImage = await shell.window.webContents.capturePage();
+    await writeFile(`${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-close-tab${captureExtension}`, closeButtonImage.toPNG());
+    const activeBeforeClosing = tabs.activeTabId;
+    await shell.window.webContents.executeJavaScript(`${closeButton}?.click(); new Promise((resolve) => setTimeout(resolve, 200))`);
+    const closeButtonCheck = {
+      shown: closeButtonShown,
+      archived: db.listArchivedTabs().some((tab) => tab.id === closing.id),
+      notSelected: tabs.activeTabId === activeBeforeClosing
+    };
+    console.log('Close button diagnostics', closeButtonCheck);
+    if (Object.values(closeButtonCheck).some((value) => !value)) throw new Error('Close button runtime check failed');
     if (!db.listSpaces().some((space) => space.name === 'Import hierarchy verification')) {
       db.importArcSpaces([{ name: 'Import hierarchy verification', folders: [
         { sourceId: 'import-folder', name: 'Imported folder', pinned: true, position: 1 },

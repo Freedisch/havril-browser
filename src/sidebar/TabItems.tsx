@@ -46,7 +46,8 @@ export function TabRow({ tab, active, split = false, folderId = null, targetPinn
     {active && <i className="tab-block" />}
     <Favicon src={tab.favicon} />
     <span className="tab-title">{tab.title || 'New Tab'}</span>
-    <button className="tab-actions" title="Tab actions" aria-haspopup="menu" {...menu.button}><Icon name="more" /></button>
+    {/* One slip closes a tab, so it goes to the archive. The menu on right-click can close it for good. */}
+    <button className="tab-actions" title="Close tab" onClick={(event) => { event.stopPropagation(); void window.northstar.archiveTab(tab.id); }}><Icon name="close" /></button>
     {menu.anchor && <ContextMenu anchor={menu.anchor} label={tab.title || 'New Tab'} items={tabActions(tab)} onClose={menu.close} />}
   </div>;
 }
