@@ -1,0 +1,37 @@
+/* Shared design values. Space colors come from shared/space-look.ts; corner sizes of web pages from shared/layout.ts. */
+@font-face {
+  font-family: "Archivo";
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  src: url(./fonts/archivo.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Archivo";
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  src: url(./fonts/archivo-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+:root {
+  --font: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13.5px;
+  --text-lg: 18px;
+
+  --radius: 2px;
+  --row: 34px;
+  --control: 30px;
+  --edge: 2px;
+
+  /* Springs sampled from Melon's design tokens (Apache-2.0; see THIRD_PARTY_NOTICES.md). */
+  --motion-quick-duration: 120ms;
+  --motion-quick-easing: cubic-bezier(0, 0, .58, 1);
+  --motion-list-duration: 464ms;
+  --motion-list-easing: linear(0, .0229, .0807, .16, .2509, .3456, .439, .5275, .6088, .6815, .7454, .8003, .8466, .8852, .9167, .9419, .9618, .9772, .9887, .9971, 1.0031, 1.007, 1.0094, 1.0107, 1.0111, 1.0109, 1.0103, 1.0094, 1.0084, 1.0074, 1.0063, 1.0054, 1.0044, 1.0036, 1.0029, 1.0023, 1.0018, 1.0013, 1.001, 1.0007, 1);
+  --motion-block-duration: 393ms;
+  --motion-block-easing: linear(0, .0214, .0754, .1496, .2347, .3237, .4119, .4959, .5737, .6441, .7066, .7613, .8083, .8481, .8816, .9092, .9318, .95, .9645, .9758, .9845, .9911, .996, .9995, 1.0019, 1.0035, 1.0044, 1.0049, 1.005, 1.0049, 1.0046, 1.0042, 1.0038, 1.0034, 1.0029, 1.0025, 1.0021, 1.0018, 1.0015, 1.0012, 1);
+  --motion-space-duration: 461ms;
+  --motion-space-easing: linear(0, .0199, .0701, .1388, .2175, .2999, .3819, .4603, .5336, .6005, .6607, .714, .7608, .8013, .8362, .8658, .8909, .9119, .9294, .9439, .9557, .9654, .9732, .9795, .9846, .9885, .9916, .9941, .9959, .9973, .9984, .9991, .9997, 1.0001, 1.0003, 1.0005, 1.0006, 1.0006, 1.0006, 1.0006, 1);
+}
