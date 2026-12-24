@@ -53,7 +53,10 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     shell.window.webContents.send('browser:palette-command', 'settings');
   };
 
-  const permissions = new PermissionPrompts(publishState);
+  const permissions = new PermissionPrompts(publishState, () => {
+    if (shell.window.isDestroyed() || !shell.window.isFocused() || tabs.overlayOpen || palette.isOpen) return;
+    return tabs.focusedView()?.webContents;
+  });
   const credentialPrompts = new CredentialPrompts(publishState);
   const credentialSettings = new CredentialSettingsStore(db);
   const settings = () => credentialSettings.get();
@@ -82,6 +85,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
   const tabs = new TabManager(db, shell, zoom, sessions, publishState, {
     beforeShow: () => palette.dismiss(),
     spaceChanged: () => appearance.apply(),
+    pageCreated: (page) => permissions.watchPage(page),
     pageAdded: () => sidebar.raise(),
     shown: (tabId) => void miniPlayer.exit(tabId),
     hidden: (tabId) => void miniPlayer.request(tabId),

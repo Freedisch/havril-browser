@@ -48,11 +48,20 @@ export function ArchivePanel({ state, onClose }: PanelProps) {
   </section>;
 }
 
+function permissionQuestion(permission: string) {
+  switch (permission) {
+    case 'clipboard-read': return 'Allow clipboard access?';
+    case 'geolocation': return 'Share your location?';
+    case 'geolocation-approximate': return 'Share your approximate location?';
+    default: return `Allow ${permission.replaceAll('-', ' ')}?`;
+  }
+}
+
 /** A site's request for a permission, answered for this request only. */
 export function PermissionCard({ request }: { request: NonNullable<BrowserState['permissionRequest']> }) {
   return <div className="permission-card">
-    <div className="permission-title"><Icon name="shield" /><span>Allow {request.permission}?</span></div>
-    <p>{request.origin}</p>
+    <div className="permission-title"><Icon name="shield" /><span>{permissionQuestion(request.permission)}</span></div>
+    <p title={request.origin}>{request.origin}</p>
     <small>This permission applies to this request only.</small>
     <div><button onClick={() => window.northstar.respondPermission(request.id, false)}>Deny</button><button className="allow" onClick={() => window.northstar.respondPermission(request.id, true)}>Allow once</button></div>
   </div>;
