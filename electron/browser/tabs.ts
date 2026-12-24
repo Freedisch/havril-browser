@@ -58,6 +58,7 @@ export class TabManager {
   private focusedId?: string;
   private activePage?: WebContentsView;
   private splitPage?: WebContentsView;
+  private fullscreen?: { view: WebContentsView; enteredWindow: boolean };
   private bounds: ContentBounds = { x: 292, y: 52, width: 900, height: 700 };
   private overlay = false;
   private found?: FindResult;
@@ -85,6 +86,7 @@ export class TabManager {
   get contentBounds(): Readonly<ContentBounds> { return this.bounds; }
   /** True while a dialog in the shell covers the page area, so the pages are hidden. */
   get overlayOpen() { return this.overlay; }
+  get pageFullscreen() { return !!this.fullscreen; }
   get findResult() { return this.found; }
 
   /** At startup, before any tab shows. */
@@ -113,17 +115,26 @@ export class TabManager {
 
   setOverlayOpen(open: boolean) {
     this.overlay = Boolean(open);
-    this.activePage?.setVisible(!this.overlay);
-    this.splitPage?.setVisible(!this.overlay);
+    if (open) this.exitFullscreen();
+    this.layout();
   }
 
   focusPage() {
     if (!this.overlay) this.focusedView()?.webContents.focus();
   }
 
-  private layout() {
-    const { activePage, splitPage, bounds } = this;
+  /** Keep the shell's latest page bounds for when the player exits, even as the window changes size. */
+  layout() {
+    const { activePage, splitPage, bounds, fullscreen } = this;
     if (!activePage) return;
+    activePage.setVisible(!this.overlay && (!fullscreen || fullscreen.view === activePage));
+    splitPage?.setVisible(!this.overlay && (!fullscreen || fullscreen.view === splitPage));
+    if (fullscreen) {
+      const [width, height] = this.shell.window.getContentSize();
+      fullscreen.view.setBounds({ x: 0, y: 0, width, height });
+      fullscreen.view.setBorderRadius(0);
+      return;
+    }
     if (!splitPage) {
       activePage.setBounds(bounds);
       activePage.setBorderRadius(PAGE_RADIUS);
@@ -136,12 +147,41 @@ export class TabManager {
     splitPage.setBorderRadius(PAGE_RADIUS);
   }
 
+  /** A page may take over an already fullscreen browser window. Leave that window fullscreen afterwards. */
+  private enterFullscreen(view: WebContentsView) {
+    if (this.fullscreen || this.overlay || view !== this.focusedView()) return;
+    const enteredWindow = !this.shell.window.isFullScreen();
+    this.fullscreen = { view, enteredWindow };
+    this.layout();
+    if (enteredWindow) this.shell.window.setFullScreen(true);
+  }
+
+  private leaveFullscreen(view: WebContentsView) {
+    if (this.fullscreen?.view !== view) return;
+    const { enteredWindow } = this.fullscreen;
+    this.fullscreen = undefined;
+    this.layout();
+    if (enteredWindow) this.shell.window.setFullScreen(false);
+  }
+
+  /** Switching tabs or leaving macOS fullscreen doesn't make Chromium exit the page's Fullscreen API. */
+  exitFullscreen() {
+    if (!this.fullscreen) return;
+    const { view } = this.fullscreen;
+    this.leaveFullscreen(view);
+    // Use an isolated world so a page cannot override the browser's exit action.
+    void view.webContents.executeJavaScriptInIsolatedWorld(1001, [
+      { code: 'if (document.fullscreenElement) document.exitFullscreen()' }
+    ]).catch(() => undefined); // The tab may have closed or navigated.
+  }
+
   // ---- Showing tabs -------------------------------------------------------------------------------------------------
 
   show(tabId: string) {
     this.hooks.beforeShow();
     const tab = this.db.listTabs().find((candidate) => candidate.id === tabId);
     if (!tab) return;
+    if (tabId !== this.focusedId) this.exitFullscreen();
     if (tab.id === this.splitId && this.splitPage) {
       this.hooks.shown(tab.id);
       this.focusedId = tab.id;
@@ -179,7 +219,6 @@ export class TabManager {
     this.shell.window.contentView.addChildView(page);
     this.hooks.pageAdded();
     this.hooks.shown(tab.id);
-    page.setVisible(!this.overlay);
     this.layout();
     page.webContents.focus();
     this.publish();
@@ -188,6 +227,7 @@ export class TabManager {
   openSplit(tabId: string) {
     const tab = this.db.listTabs().find((candidate) => candidate.id === tabId && candidate.spaceId === this.spaceId);
     if (!tab || tab.id === this.activeId) return;
+    this.exitFullscreen();
     if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
     this.noteSplitLeft();
     this.splitId = tab.id;
@@ -197,13 +237,13 @@ export class TabManager {
     this.splitPage = page;
     this.shell.window.contentView.addChildView(page);
     this.hooks.pageAdded();
-    page.setVisible(!this.overlay);
     this.layout();
     page.webContents.focus();
     this.publish();
   }
 
   closeSplit() {
+    this.exitFullscreen();
     if (this.splitPage) {
       this.hooks.hidden(this.splitId);
       this.shell.window.contentView.removeChildView(this.splitPage);
@@ -262,6 +302,7 @@ export class TabManager {
     const view = this.views.get(tabId);
     const openerId = view && this.openers.get(view);
     if (view) {
+      this.leaveFullscreen(view);
       this.hooks.closing(tabId);
       if (view === this.activePage || view === this.splitPage) this.shell.window.contentView.removeChildView(view);
       this.views.delete(tabId);
@@ -308,6 +349,7 @@ export class TabManager {
   /** Closes every page of a deleted Space. `detach` also clears the page area, when another Space takes over. */
   closeSpace(spaceSession: Session, detach: boolean) {
     if (detach) {
+      if (this.fullscreen) this.leaveFullscreen(this.fullscreen.view);
       if (this.activePage) this.shell.window.contentView.removeChildView(this.activePage);
       if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
       this.activePage = this.splitPage = undefined;
@@ -324,6 +366,7 @@ export class TabManager {
 
   /** The window closed: forget what was showing. Call `closeAll` once the overlays are gone too. */
   detach() {
+    this.fullscreen = undefined;
     this.activePage = this.splitPage = undefined;
     this.activeId = this.splitId = this.focusedId = undefined;
     this.found = undefined;
@@ -403,7 +446,9 @@ export class TabManager {
     const partition = spacePartition(tab.spaceId);
     // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
     const webPreferences = {
-      partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true
+      partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true,
+      // The tab manager owns the window transition, including when a fullscreen tab is closed or replaced.
+      disableHtmlFullscreenWindowResize: true
     };
     const view = popup ?? new WebContentsView({ webPreferences });
     const contents = view.webContents;
@@ -434,6 +479,9 @@ export class TabManager {
     });
     contents.on('before-input-event', (event, input) => this.hooks.input(event, input, tab.id));
     contents.on('before-mouse-event', (event, mouse) => this.hooks.mouse(event, mouse));
+    contents.on('enter-html-full-screen', () => this.enterFullscreen(view));
+    contents.on('leave-html-full-screen', () => this.leaveFullscreen(view));
+    contents.on('render-process-gone', () => this.leaveFullscreen(view));
     contents.on('focus', () => { this.focusedId = tab.id; this.found = undefined; this.publish(); });
     contents.on('page-title-updated', (event) => { event.preventDefault(); this.updateTabFromView(tab, view); });
     contents.on('zoom-changed', (_event, direction) => this.zoom.change(direction));
@@ -458,6 +506,7 @@ export class TabManager {
       this.publish();
     });
     contents.on('destroyed', () => {
+      this.leaveFullscreen(view);
       this.hooks.forget(tab.id);
       // window.close() destroys the page itself. Browser-initiated closes have already removed it from the map.
       if (popup && this.views.get(tab.id) === view && !this.shell.window.isDestroyed()) this.close(tab.id);

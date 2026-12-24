@@ -1,6 +1,10 @@
 import { app, type WebContents, type WebPreferences } from 'electron';
+import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { Services } from '../app/services';
 import type { StartupHooks } from '../app/window';
 import { NEW_TAB_URL, normalizeInput } from '../browser/new-tab-page';
@@ -328,6 +332,7 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     };
     console.log('Import persistence diagnostics', importCheck);
     if (Object.values(importCheck).some((value) => !value)) throw new Error('Import persistence check failed');
+    await runFullscreenCheck(services);
     await runHistorySwipeCheck(services);
     const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
     await runCredentialChecks(services, capturePath);
@@ -337,6 +342,58 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     console.log('Havril capture checks passed');
   }
   if (process.env.NORTHSTAR_CAPTURE_AND_QUIT === '1') app.quit();
+}
+
+/** Drive a player's own fullscreen shortcut in the right pane, then let Chromium handle Escape. */
+async function runFullscreenCheck({ db, shell, tabs, permissions }: Services) {
+  const server = createServer((_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end(`<!doctype html><div id="player"><video></video></div><script>
+      addEventListener('keydown', event => {
+        if (event.key === 'f') document.querySelector('#player').requestFullscreen();
+      });
+    </script>`);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const window = shell.window;
+  const left = tabs.activeView!;
+  const tab = db.createTab(tabs.activeSpaceId, NEW_TAB_URL);
+  try {
+    tabs.openSplit(tab.id);
+    const right = tabs.view(tab.id)!;
+    const page = right.webContents;
+    await page.loadURL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+    page.focus();
+    // Chromium may drop keys sent immediately after navigation, even after the first paint.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const original = right.getBounds();
+    const press = async (keyCode: string, event: string) => {
+      const transition = once(window, event, { signal: AbortSignal.timeout(8000) });
+      page.sendInputEvent({ type: 'keyDown', keyCode });
+      page.sendInputEvent({ type: 'keyUp', keyCode });
+      await transition.catch(() => {
+        throw new Error(`Timed out waiting for ${event} (focused=${page.isFocused()}, page=${tabs.pageFullscreen}, window=${window.isFullScreen()})`);
+      });
+    };
+    await press('f', 'enter-full-screen');
+    const [width, height] = window.getContentSize();
+    const bounds = right.getBounds();
+    const player = await page.executeJavaScript("document.fullscreenElement?.id === 'player'");
+    const filled = bounds.x === 0 && bounds.y === 0 && bounds.width === width && bounds.height === height;
+    const alone = right.getVisible() && !left.getVisible() && !permissions.current;
+    await press('Escape', 'leave-full-screen');
+    // The shell's ResizeObserver can report the restored split a frame after the native transition.
+    const signal = AbortSignal.timeout(3000);
+    while (!isDeepStrictEqual(right.getBounds(), original)) await once(right, 'bounds-changed', { signal });
+    const restored = left.getVisible() && right.getVisible() && !tabs.pageFullscreen
+      && await page.executeJavaScript('!document.fullscreenElement');
+    console.log('Fullscreen diagnostics', { player, filled, alone, restored });
+    if (!player || !filled || !alone || !restored) throw new Error('Fullscreen runtime check failed');
+  } finally {
+    tabs.close(tab.id);
+    server.close();
+  }
 }
 
 /** Swipes over real pages with wheel events: back, forward, and over content that uses the swipe itself. */

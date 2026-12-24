@@ -32,10 +32,12 @@ export async function createWindow(services: Services, hooks: StartupHooks = {})
   window.moveTop();
   app.focus({ steal: true });
   window.on('resize', () => {
+    if (tabs.pageFullscreen) tabs.layout();
     palette.relayout();
     sidebar.relayout();
     publishState();
   });
+  window.on('leave-full-screen', () => tabs.exitFullscreen());
   miniPlayer.watch(window);
   window.on('blur', () => permissions.denyPending());
   shell.palette.webContents.on('focus', () => permissions.denyPending());
