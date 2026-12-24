@@ -1,6 +1,7 @@
 import type { CredentialSettingsView } from '../../shared/credentials';
 import type { BrowserState } from '../../shared/types';
 import { Appearance } from '../browser/appearance';
+import { LinkPreview } from '../browser/link-preview';
 import { PageZoom } from '../browser/page-zoom';
 import { PaletteOverlay } from '../browser/palette-overlay';
 import { SpaceSessions } from '../browser/sessions';
@@ -37,6 +38,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     const state = browserState();
     shell.window.webContents.send('browser:state', state);
     shell.sidebar.webContents.send('browser:state', state);
+    preview.sendData();
   };
 
   /** Tells the Passwords panel to read the vault again. */
@@ -50,6 +52,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
   const openSettings = () => {
     if (shell.window?.isDestroyed()) return;
     palette.dismiss();
+    tabs.closePreview();
     shell.window.webContents.focus();
     shell.window.webContents.send('browser:palette-command', 'settings');
   };
@@ -58,7 +61,11 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     if (shell.window.isDestroyed() || !shell.window.isFocused() || tabs.overlayOpen || palette.isOpen) return;
     return tabs.focusedView()?.webContents;
   });
-  const credentialPrompts = new CredentialPrompts(publishState);
+  const credentialPrompts = new CredentialPrompts(() => {
+    // These questions show in the sidebar, which a preview covers.
+    if (credentialPrompts.current) tabs.keepPreview();
+    publishState();
+  });
   const credentialSettings = new CredentialSettingsStore(db);
   const settings = () => credentialSettings.get();
   const verifier = new UserVerifier();
@@ -81,10 +88,15 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     attachSecurityKeyPicker(spaceSession, () => shell.window);
     permissions.attach(spaceSession, partition);
     downloads.attach(spaceSession);
+    // Chromium is still using the page during this event.
+    spaceSession.on('will-download', (_event, _item, page) => { if (page) setImmediate(() => tabs.closeEmptyPreview(page)); });
   });
   const zoom = new PageZoom(db, () => tabs.pages(), () => { sidebar.relayout(); publishState(); });
-  const tabs = new TabManager(db, shell, zoom, sessions, publishState, {
+  const appearance = new Appearance(db, shell, () => tabs.activeSpaceId);
+  const preview = new LinkPreview(shell, appearance, () => permissions.current);
+  const tabs = new TabManager(db, shell, zoom, sessions, preview, publishState, {
     beforeShow: () => palette.dismiss(),
+    beforePreview: () => sidebar.close(false),
     spaceChanged: () => appearance.apply(),
     pageCreated: (page) => {
       permissions.watchPage(page);
@@ -98,7 +110,6 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     input: (event, input, tabId) => shortcuts.handle(event, input, tabId),
     mouse: (event, mouse) => sidebar.watchEdge(event, mouse)
   });
-  const appearance = new Appearance(db, shell, () => tabs.activeSpaceId);
   const sidebar = new SidebarOverlay(shell, zoom, tabs);
   const palette = new PaletteOverlay(shell, db, tabs, appearance);
   const shortcuts = new Shortcuts(shell, tabs, palette, zoom, publishState, openSettings);
@@ -110,7 +121,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     const contents = tabs.focusedView()?.webContents;
     return {
       spaces: db.listSpaces(), tabs: db.listTabs(), archivedTabs: db.listArchivedTabs(), folders: db.listFolders(),
-      history: db.listHistory(), downloads: db.listDownloads(), permissionRequest: permissions.current,
+      history: db.listHistory(), downloads: db.listDownloads(), permissionRequest: tabs.preview.current ? undefined : permissions.current,
       credentialPrompt: credentialPrompts.current, importOffer: browserImports.offer, findResult: tabs.findResult,
       activeSpaceId: tabs.activeSpaceId, activeTabId: tabs.activeTabId, splitTabId: tabs.splitTabId, focusedTabId: tabs.focusedTabId,
       canGoBack: contents?.navigationHistory.canGoBack() ?? false,

@@ -48,7 +48,7 @@ export function ArchivePanel({ state, onClose }: PanelProps) {
   </section>;
 }
 
-function permissionQuestion(permission: string) {
+export function permissionQuestion(permission: string) {
   switch (permission) {
     case 'clipboard-read': return 'Allow clipboard access?';
     case 'geolocation': return 'Share your location?';
