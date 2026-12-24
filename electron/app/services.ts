@@ -86,7 +86,10 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
   const tabs = new TabManager(db, shell, zoom, sessions, publishState, {
     beforeShow: () => palette.dismiss(),
     spaceChanged: () => appearance.apply(),
-    pageCreated: (page) => permissions.watchPage(page),
+    pageCreated: (page) => {
+      permissions.watchPage(page);
+      page.on('enter-html-full-screen', () => sidebar.close(false));
+    },
     pageAdded: () => sidebar.raise(),
     shown: (tabId) => void miniPlayer.exit(tabId),
     hidden: (tabId) => void miniPlayer.request(tabId),
