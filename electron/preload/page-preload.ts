@@ -63,6 +63,7 @@ function usesSwipe(path: EventTarget[], direction: number) {
   let last = -Infinity;
   let used = false;
   let checked = 0;
+  let sent: number | undefined;
   window.addEventListener('wheel', (event) => {
     if (!event.isTrusted) return;
     if (event.timeStamp - last > PAUSE) { used = false; checked = 0; }
@@ -78,7 +79,9 @@ function usesSwipe(path: EventTarget[], direction: number) {
     // Wait for the page's own listeners, which may handle the movement themselves, as maps do.
     setTimeout(() => {
       if (event.defaultPrevented) used = true;
-      if (!used) ipcRenderer.send('browser:page-swipe', event.deltaX, event.deltaY);
+      if (used) return;
+      ipcRenderer.send('browser:page-swipe', event.deltaX, event.deltaY, sent === undefined ? undefined : event.timeStamp - sent);
+      sent = event.timeStamp;
     });
   }, { capture: true, passive: true });
 }

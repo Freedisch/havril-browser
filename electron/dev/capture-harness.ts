@@ -305,6 +305,8 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
 async function runHistorySwipeCheck({ tabs }: Services) {
   const contents = tabs.focusedView()!.webContents;
   const page = (name: string, body = '') => `data:text/html,<title>${name}</title><body style="margin:0;height:100vh">${body}`;
+  // Real pages keep themselves busy, which holds up and merges wheel events.
+  const busy = '<script>setInterval(() => { const end = performance.now() + 150; while (performance.now() < end); }, 250)</script>';
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   /** Swipes with the fingers to the right (1) or left (-1), with fading momentum, and returns the page that is then open. */
   const swipe = async (fingers: 1 | -1, vertical = 0) => {
@@ -315,9 +317,9 @@ async function runHistorySwipeCheck({ tabs }: Services) {
     await wait(700);
     return contents.getTitle();
   };
-  await contents.loadURL(page('One'));
-  await contents.loadURL(page('Two'));
-  await contents.loadURL(page('Three'));
+  await contents.loadURL(page('One', busy));
+  await contents.loadURL(page('Two', busy));
+  await contents.loadURL(page('Three', busy));
   const back = await swipe(1);
   const backAgain = await swipe(1);
   const forward = await swipe(-1);

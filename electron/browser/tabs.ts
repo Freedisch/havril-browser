@@ -50,7 +50,9 @@ export class TabManager {
   private overlay = false;
   private found?: FindResult;
   // Shared by all pages: a swipe's momentum carries on into the page it opened, after a pause while that page appears.
-  private readonly historySwipe = sidewaysSwipe({ distance: 120, rest: 500 });
+  private readonly historySwipe = sidewaysSwipe({ distance: 120, rest: 800 });
+  private swipeTime = 0;
+  private swipeArrived = 0;
   /** Set by the capture harness to see what the command bar asked for. */
   onNavigate?: (target: string) => void;
 
@@ -309,9 +311,16 @@ export class TabManager {
     if (history?.canGoForward()) history.goForward();
   }
 
-  /** Two fingers moved over a page that has no use for it. Swiping right goes back, and swiping left goes forward. */
-  swipe(contents: WebContents, deltaX: number, deltaY: number) {
-    const { step } = this.historySwipe({ deltaX, deltaY, timeStamp: Date.now() });
+  /**
+   * Two fingers moved over a page that has no use for it. Swiping right goes back, and swiping left goes forward.
+   * `elapsed` is the time since the page's last such movement. Messages from a busy page can arrive late, so their own
+   * times only stand in for a page's first one.
+   */
+  swipe(contents: WebContents, deltaX: number, deltaY: number, elapsed?: number) {
+    const now = Date.now();
+    this.swipeTime += elapsed ?? now - this.swipeArrived;
+    this.swipeArrived = now;
+    const { step } = this.historySwipe({ deltaX, deltaY, timeStamp: this.swipeTime });
     if (!step) return;
     // Without natural scrolling, macOS reports the opposite of how the fingers moved. The setting is absent until changed.
     const natural = process.platform !== 'darwin' || systemPreferences.getUserDefault('com.apple.swipescrolldirection', 'string') !== '0';
