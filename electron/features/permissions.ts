@@ -18,6 +18,7 @@ const interactionWindowMs = 1500;
 export class PermissionPrompts {
   private pending?: Pending;
   private interaction?: { page: WebContents; expires: number };
+  private readonly calls = new WeakSet<WebContents>();
 
   constructor(
     private readonly changed: () => void,
@@ -26,6 +27,9 @@ export class PermissionPrompts {
   ) {}
 
   get current() { return this.pending?.request; }
+
+  /** The user let this page use the camera or microphone, and it has not navigated since. */
+  mayBeInCall(page: WebContents) { return this.calls.has(page); }
 
   /** Electron's request details don't include user activation. Count native page input only, never tab selection. */
   watchPage(page: WebContents) {
@@ -58,6 +62,7 @@ export class PermissionPrompts {
       if (isMainFrame && !isSameDocument) cancel();
     });
     page.on('did-navigate', cancel);
+    page.on('did-navigate', () => this.calls.delete(page));
     page.on('render-process-gone', cancel);
     page.once('destroyed', cancel);
   }
@@ -90,9 +95,11 @@ export class PermissionPrompts {
 
   respond(id: string, allow: boolean) {
     if (!this.pending || this.pending.request.id !== id) return;
-    const { owner, callback } = this.pending;
+    const { owner, request, callback } = this.pending;
     this.pending = undefined;
-    callback(allow === true && (!owner || (owner === this.focusedPage() && !owner.isDestroyed())));
+    const allowed = allow === true && (!owner || (owner === this.focusedPage() && !owner.isDestroyed()));
+    if (allowed && owner && request.permission === 'media') this.calls.add(owner);
+    callback(allowed);
     this.changed();
   }
 

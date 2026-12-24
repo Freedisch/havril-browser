@@ -140,3 +140,16 @@ test('switching pages, navigating, losing the renderer or deleting the Space can
     assert.deepEqual(answers, [false]);
   }
 });
+
+test('a page may be in a call from when the user allows the camera or microphone until it navigates', () => {
+  const { first, second, prompts } = setup();
+  first.ask('media');
+  assert.equal(prompts.mayBeInCall(first.contents), false);
+  prompts.respond(prompts.current!.id, false);
+  assert.equal(prompts.mayBeInCall(first.contents), false);
+  first.ask('media');
+  prompts.respond(prompts.current!.id, true);
+  assert.deepEqual([first, second].map(({ contents }) => prompts.mayBeInCall(contents)), [true, false]);
+  first.events.emit('did-navigate');
+  assert.equal(prompts.mayBeInCall(first.contents), false);
+});

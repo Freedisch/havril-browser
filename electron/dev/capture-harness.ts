@@ -273,6 +273,27 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     })()`);
     console.log('Workspace diagnostics', workspaceCheck);
     if (Object.values(workspaceCheck).some((value) => !value)) throw new Error('Workspace runtime check failed');
+    const closing = db.createTab(tabs.activeSpaceId, NEW_TAB_URL);
+    db.updateTab(closing.id, { title: 'Close me' });
+    services.publishState();
+    const closeButton = `document.querySelector('.tab-row[data-motion="${closing.id}"] > .tab-actions')`;
+    const closeButtonShown = await shell.window.webContents.executeJavaScript(`(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      ${closeButton}?.focus();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return ${closeButton}?.title === 'Close tab' && getComputedStyle(${closeButton}).opacity === '1';
+    })()`);
+    const closeButtonImage = await shell.window.webContents.capturePage();
+    await writeFile(`${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-close-tab${captureExtension}`, closeButtonImage.toPNG());
+    const activeBeforeClosing = tabs.activeTabId;
+    await shell.window.webContents.executeJavaScript(`${closeButton}?.click(); new Promise((resolve) => setTimeout(resolve, 200))`);
+    const closeButtonCheck = {
+      shown: closeButtonShown,
+      archived: db.listArchivedTabs().some((tab) => tab.id === closing.id),
+      notSelected: tabs.activeTabId === activeBeforeClosing
+    };
+    console.log('Close button diagnostics', closeButtonCheck);
+    if (Object.values(closeButtonCheck).some((value) => !value)) throw new Error('Close button runtime check failed');
     if (!db.listSpaces().some((space) => space.name === 'Import hierarchy verification')) {
       db.importArcSpaces([{ name: 'Import hierarchy verification', folders: [
         { sourceId: 'import-folder', name: 'Imported folder', pinned: true, position: 1 },
@@ -297,6 +318,8 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
     await runCredentialChecks(services, capturePath);
     await runSettingsChecks(services, capturePath);
+    // Last, because it unloads and closes the other tabs too.
+    await runIdleTabsCheck(services);
   }
   if (process.env.NORTHSTAR_CAPTURE_AND_QUIT === '1') app.quit();
 }
@@ -335,4 +358,52 @@ async function runHistorySwipeCheck({ tabs }: Services) {
   console.log('History swipe diagnostics', result);
   const expected = { back: 'Two', backAgain: 'One', forward: 'Two', scrolling: 'Two', carousel: 'Carousel', pastCarousel: 'Two', map: 'Map' };
   if (JSON.stringify(result) !== JSON.stringify(expected)) throw new Error('History swipe check failed');
+}
+
+/** Lets time pass for real pages: they unload, come back where they were, and their tabs close in the end. */
+async function runIdleTabsCheck({ db, tabs, idleTabs }: Services) {
+  const page = (name: string, body = '') => `data:text/html,<title>${name}</title><body>${body}`;
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const run = (tabId: string, script: string) => tabs.view(tabId)!.webContents.executeJavaScript(script, true);
+  const open = async (...urls: string[]) => {
+    const { id } = tabs.create();
+    for (const url of urls) await tabs.view(id)!.webContents.loadURL(url);
+    return id;
+  };
+  const isOpen = (tabId: string) => db.listTabs().some((tab) => tab.id === tabId);
+  const minutes = (count: number) => Date.now() + count * 60_000;
+
+  const draft = await open(page('First'), page('Draft', '<textarea id="text"></textarea><div style="height:5000px"></div>'));
+  await run(draft, `document.querySelector('#text').value = 'Not sent yet'; scrollTo(0, 1234)`);
+  const guarded = await open(page('Guarded', `<script>addEventListener('beforeunload', (event) => event.preventDefault())</script>`));
+  await run(guarded, '1');
+  const pinned = await open(page('Pinned'));
+  db.updateTab(pinned, { pinned: true });
+  const active = await open(page('Active'));
+  await wait(1000); // Chromium saves scroll positions and form text a moment later.
+
+  idleTabs.sweep(minutes(59));
+  await wait(300);
+  const early = [draft, guarded, pinned, active].every((id) => tabs.view(id));
+  const contents = tabs.view(draft)!.webContents;
+  idleTabs.sweep(minutes(61));
+  await wait(300);
+  const unloaded = contents.isDestroyed() && !tabs.view(draft) && !tabs.view(pinned) && isOpen(draft);
+  const kept = Boolean(tabs.view(guarded) && tabs.view(active));
+
+  tabs.show(draft);
+  await wait(1000);
+  const returned = await run(draft, `[document.title, document.querySelector('#text').value, scrollY].join()`) as string;
+  const canGoBack = tabs.view(draft)!.webContents.navigationHistory.canGoBack();
+  tabs.show(active);
+
+  // The first sweep unloads the page, the next one closes its tab.
+  idleTabs.sweep(minutes(13 * 60));
+  await wait(300);
+  idleTabs.sweep(minutes(13 * 60 + 1));
+  const closed = !isOpen(draft) && db.listArchivedTabs().some((tab) => tab.id === draft);
+  const stayed = [guarded, pinned, active].every(isOpen);
+  const result = { early, unloaded, kept, returned: returned === 'Draft,Not sent yet,1234', canGoBack, closed, stayed };
+  console.log('Idle tab diagnostics', result, returned);
+  if (Object.values(result).some((value) => !value)) throw new Error('Idle tab runtime check failed');
 }
