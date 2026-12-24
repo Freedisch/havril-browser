@@ -27,6 +27,7 @@ export class Shortcuts {
     }
     if (input.shift) return;
     if (sourceTabId) this.tabs.noteFocus(sourceTabId);
+    if (['l', 'f', 't', ','].includes(key)) this.tabs.exitFullscreen();
     if (this.palette.isOpen && key === 'w') { event.preventDefault(); this.palette.dismiss(); return; }
     if (this.palette.isOpen && (key === 'l' || key === 'f')) this.palette.dismiss();
     if (key === 'l') {

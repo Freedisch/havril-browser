@@ -61,7 +61,7 @@ export class SidebarOverlay {
   // Pages are native views that take the pointer from the shell, so both report it here. Once it is at the edge, follow
   // it on screen: it can leave the window, or cross between views, without another event.
   readonly watchEdge = (_event: Electron.Event, mouse: Electron.MouseInputEvent) => {
-    if (!this.collapsed || this.tabs.overlayOpen || this.peekTimer || (mouse.type !== 'mouseMove' && mouse.type !== 'mouseLeave')) return;
+    if (!this.collapsed || this.tabs.overlayOpen || this.tabs.pageFullscreen || this.peekTimer || (mouse.type !== 'mouseMove' && mouse.type !== 'mouseLeave')) return;
     // A move with a button down is a drag, such as selecting text. Electron reports "none" otherwise, which its types omit.
     if (['left', 'middle', 'right'].includes(mouse.button ?? '') || !this.pointerAtSidebar()) return;
     let changingSince: number | undefined = Date.now();
