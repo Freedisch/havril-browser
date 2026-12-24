@@ -5,7 +5,7 @@ import type { Services } from './services';
 
 /** Optional steps around restoring the last session. Only the capture harness uses them. */
 export interface StartupHooks {
-  beforeRestore?(): void;
+  beforeRestore?(): void | Promise<void>;
   afterRestore?(): void;
 }
 
@@ -55,7 +55,7 @@ export async function createWindow(services: Services, hooks: StartupHooks = {})
   const rememberedSpace = db.getPreference('activeSpaceId');
   tabs.restoreSpace(db.listSpaces().some((space) => space.id === rememberedSpace) ? rememberedSpace! : db.listSpaces()[0].id);
   appearance.apply();
-  hooks.beforeRestore?.();
+  await hooks.beforeRestore?.();
   const rememberedTab = db.getPreference('activeTabId');
   const tab = db.listTabs().find((candidate) => candidate.id === rememberedTab && candidate.spaceId === tabs.activeSpaceId)
     ?? db.listTabs().find((candidate) => candidate.spaceId === tabs.activeSpaceId);

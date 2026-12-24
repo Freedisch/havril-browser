@@ -18,7 +18,16 @@ export function captureHooks(services: Services): StartupHooks {
   let navigationRequest = '';
   services.tabs.onNavigate = (target) => { navigationRequest = target; };
   return {
-    beforeRestore: () => { if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1') seedFixtures(services); },
+    beforeRestore: async () => {
+      if (process.env.NORTHSTAR_CAPTURE_FIXTURE !== '1') return;
+      // The sample permission request opens the sidebar, so look first.
+      const sidebarHidden = await services.shell.window.webContents.executeJavaScript(`(async () => {
+        while (!document.querySelector('#browser-sidebar')) await new Promise((resolve) => setTimeout(resolve, 20));
+        return document.querySelector('#browser-sidebar').hidden;
+      })()`);
+      if (!sidebarHidden) throw new Error('The sidebar must start hidden');
+      seedFixtures(services);
+    },
     afterRestore: () => { setTimeout(() => void runChecks(services, () => navigationRequest), 750); }
   };
 }
@@ -101,6 +110,23 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
       return true;
     })()`);
     if (!disclosuresWork) throw new Error('Favorites and Pinned must start collapsed and toggle independently');
+    const foldersWork = await shell.window.webContents.executeJavaScript(`(async () => {
+      const section = document.querySelector('button[aria-controls="pinned-items"]');
+      section.click();
+      await Promise.resolve();
+      const folder = document.querySelector('#pinned-items .folder-row');
+      const states = [];
+      for (let click = 0; click < 3; click += 1) {
+        states.push(folder?.getAttribute('aria-expanded') + ':' + Boolean(folder?.parentElement.querySelector('.folder-tabs')));
+        folder?.click();
+        await Promise.resolve();
+      }
+      folder?.click();
+      section.click();
+      await Promise.resolve();
+      return states.join() === 'false:false,true:true,false:false';
+    })()`);
+    if (!foldersWork) throw new Error('Folders must start closed and open with a click');
     const commandTestInput = process.env.NORTHSTAR_NAVIGATION_CHECK_URL ?? 'example.com';
     const expectedNavigation = normalizeInput(commandTestInput);
     const commandInputCheck = await shell.window.webContents.executeJavaScript(`(async () => {
@@ -267,9 +293,46 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     };
     console.log('Import persistence diagnostics', importCheck);
     if (Object.values(importCheck).some((value) => !value)) throw new Error('Import persistence check failed');
+    await runHistorySwipeCheck(services);
     const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
     await runCredentialChecks(services, capturePath);
     await runSettingsChecks(services, capturePath);
   }
   if (process.env.NORTHSTAR_CAPTURE_AND_QUIT === '1') app.quit();
+}
+
+/** Swipes over real pages with wheel events: back, forward, and over content that uses the swipe itself. */
+async function runHistorySwipeCheck({ tabs }: Services) {
+  const contents = tabs.focusedView()!.webContents;
+  const page = (name: string, body = '') => `data:text/html,<title>${name}</title><body style="margin:0;height:100vh">${body}`;
+  // Real pages keep themselves busy, which holds up and merges wheel events.
+  const busy = '<script>setInterval(() => { const end = performance.now() + 150; while (performance.now() < end); }, 250)</script>';
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** Swipes with the fingers to the right (1) or left (-1), with fading momentum, and returns the page that is then open. */
+  const swipe = async (fingers: 1 | -1, vertical = 0) => {
+    for (const size of [2, 8, 20, 35, 50, 60, ...Array.from({ length: 40 }, (_, index) => 55 * .9 ** index)]) {
+      contents.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: fingers * size, deltaY: vertical * size, hasPreciseScrollingDeltas: true, canScroll: true });
+      await wait(16);
+    }
+    await wait(700);
+    return contents.getTitle();
+  };
+  await contents.loadURL(page('One', busy));
+  await contents.loadURL(page('Two', busy));
+  await contents.loadURL(page('Three', busy));
+  const back = await swipe(1);
+  const backAgain = await swipe(1);
+  const forward = await swipe(-1);
+  const scrolling = await swipe(1, -3);
+  await contents.loadURL(page('Carousel', '<div id="c" style="overflow-x:auto;height:100vh"><div style="width:9000px;height:10px"></div></div>'));
+  await contents.executeJavaScript(`document.querySelector('#c').scrollLeft = 300`);
+  const carousel = await swipe(1);
+  const pastCarousel = await swipe(1);
+  await contents.loadURL(page('Map'));
+  await contents.executeJavaScript(`addEventListener('wheel', (event) => event.preventDefault(), { passive: false }); undefined`);
+  const map = await swipe(1);
+  const result = { back, backAgain, forward, scrolling, carousel, pastCarousel, map };
+  console.log('History swipe diagnostics', result);
+  const expected = { back: 'Two', backAgain: 'One', forward: 'Two', scrolling: 'Two', carousel: 'Carousel', pastCarousel: 'Two', map: 'Map' };
+  if (JSON.stringify(result) !== JSON.stringify(expected)) throw new Error('History swipe check failed');
 }

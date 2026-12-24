@@ -21,7 +21,7 @@ interface FolderGroupProps {
 function FolderGroup({ folder, folders, tabs, focusedTabId, splitTabId, openFolders, onToggle, onOrganize, onRename, onDelete, onCreateChild }: FolderGroupProps) {
   const menu = useContextMenu();
   const dropMark = useDropMark();
-  const open = openFolders[folder.id] ?? true;
+  const open = Boolean(openFolders[folder.id]);
   const directTabs = tabs.filter((tab) => tab.folderId === folder.id && !tab.favorite);
   const childFolders = folders.filter((candidate) => candidate.parentId === folder.id);
   const descendantIds = new Set<string>([folder.id]);

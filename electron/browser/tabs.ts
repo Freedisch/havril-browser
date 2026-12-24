@@ -1,6 +1,7 @@
-import { WebContentsView, type Session } from 'electron';
+import { systemPreferences, WebContentsView, type Session, type WebContents } from 'electron';
 import { PAGE_RADIUS, SPLIT_GAP } from '../../shared/layout';
 import type { ContentBounds } from '../../shared/api';
+import { sidewaysSwipe } from '../../shared/swipe';
 import type { BrowserTab, FindResult } from '../../shared/types';
 import { PAGE_PRELOAD } from '../paths';
 import type { BrowserDatabase } from '../db/database';
@@ -48,6 +49,10 @@ export class TabManager {
   private bounds: ContentBounds = { x: 292, y: 52, width: 900, height: 700 };
   private overlay = false;
   private found?: FindResult;
+  // Shared by all pages: a swipe's momentum carries on into the page it opened, after a pause while that page appears.
+  private readonly historySwipe = sidewaysSwipe({ distance: 120, rest: 800 });
+  private swipeTime = 0;
+  private swipeArrived = 0;
   /** Set by the capture harness to see what the command bar asked for. */
   onNavigate?: (target: string) => void;
 
@@ -296,14 +301,31 @@ export class TabManager {
     }
   }
 
-  goBack() {
-    const history = this.focusedView()?.webContents.navigationHistory;
+  goBack(contents = this.focusedView()?.webContents) {
+    const history = contents?.navigationHistory;
     if (history?.canGoBack()) history.goBack();
   }
 
-  goForward() {
-    const history = this.focusedView()?.webContents.navigationHistory;
+  goForward(contents = this.focusedView()?.webContents) {
+    const history = contents?.navigationHistory;
     if (history?.canGoForward()) history.goForward();
+  }
+
+  /**
+   * Two fingers moved over a page that has no use for it. Swiping right goes back, and swiping left goes forward.
+   * `elapsed` is the time since the page's last such movement. Messages from a busy page can arrive late, so their own
+   * times only stand in for a page's first one.
+   */
+  swipe(contents: WebContents, deltaX: number, deltaY: number, elapsed?: number) {
+    const now = Date.now();
+    this.swipeTime += elapsed ?? now - this.swipeArrived;
+    this.swipeArrived = now;
+    const { step } = this.historySwipe({ deltaX, deltaY, timeStamp: this.swipeTime });
+    if (!step) return;
+    // Without natural scrolling, macOS reports the opposite of how the fingers moved. The setting is absent until changed.
+    const natural = process.platform !== 'darwin' || systemPreferences.getUserDefault('com.apple.swipescrolldirection', 'string') !== '0';
+    if ((step < 0) === natural) this.goBack(contents);
+    else this.goForward(contents);
   }
 
   reload() { this.focusedView()?.webContents.reload(); }

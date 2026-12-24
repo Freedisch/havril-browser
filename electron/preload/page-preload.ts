@@ -30,6 +30,62 @@ if (location.protocol === 'data:' && process.isMainFrame) {
   });
 }
 
+// ---- Swiping back and forward -----------------------------------------------------------------------------------------
+
+/** Whether something under the pointer scrolls sideways in this direction, or the page asked to keep such swipes. */
+function usesSwipe(path: EventTarget[], direction: number) {
+  const root = document.documentElement;
+  const rootStyle = getComputedStyle(root);
+  // The body's overflow applies to the whole page unless the root element sets its own.
+  const bodyIsPage = rootStyle.overflowX === 'visible';
+  const hasRoom = (element: Element, style: CSSStyleDeclaration) => {
+    const range = element.scrollWidth - element.clientWidth;
+    const fromLeft = element.scrollLeft + (style.direction === 'rtl' ? range : 0);
+    return direction < 0 ? fromLeft > 1 : range - fromLeft > 1;
+  };
+  for (const element of path) {
+    if (!(element instanceof Element) || element === root || (element === document.body && bodyIsPage)) continue;
+    const style = getComputedStyle(element);
+    if (!['auto', 'scroll', 'hidden'].includes(style.overflowX)) continue;
+    if (style.overscrollBehaviorX !== 'auto' || (style.overflowX !== 'hidden' && hasRoom(element, style))) return true;
+  }
+  // Zoomed in with a pinch, the fingers move around the page.
+  if ((window.visualViewport?.scale ?? 1) > 1.01) return true;
+  const bodyStyle = document.body && getComputedStyle(document.body);
+  if (rootStyle.overscrollBehaviorX !== 'auto' || (bodyStyle && bodyStyle.overscrollBehaviorX !== 'auto')) return true;
+  const overflow = bodyIsPage && bodyStyle ? bodyStyle.overflowX : rootStyle.overflowX;
+  return overflow !== 'hidden' && overflow !== 'clip' && hasRoom(document.scrollingElement ?? root, rootStyle);
+}
+
+{
+  // Wheel events closer together than this are one movement of the fingers. Once the page uses it, all of it is the page's.
+  const PAUSE = 120;
+  let last = -Infinity;
+  let used = false;
+  let checked = 0;
+  let sent: number | undefined;
+  window.addEventListener('wheel', (event) => {
+    if (!event.isTrusted) return;
+    if (event.timeStamp - last > PAUSE) { used = false; checked = 0; }
+    last = event.timeStamp;
+    // Pinching arrives as Control, and Shift turns a mouse wheel sideways.
+    if (event.ctrlKey || event.shiftKey) used = true;
+    const direction = Math.sign(event.deltaX);
+    if (!used && direction && direction !== checked) {
+      checked = direction;
+      used = usesSwipe(event.composedPath(), direction);
+    }
+    if (used) return;
+    // Wait for the page's own listeners, which may handle the movement themselves, as maps do.
+    setTimeout(() => {
+      if (event.defaultPrevented) used = true;
+      if (used) return;
+      ipcRenderer.send('browser:page-swipe', event.deltaX, event.deltaY, sent === undefined ? undefined : event.timeStamp - sent);
+      sent = event.timeStamp;
+    });
+  }, { capture: true, passive: true });
+}
+
 // ---- Passkeys ---------------------------------------------------------------------------------------------------------
 
 /** How the page's WebAuthn calls reach Havril's authenticator (electron/features/credentials/passkeys.ts). */

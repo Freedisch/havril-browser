@@ -18,6 +18,7 @@ export interface SidebarUi {
   mode: 'tabs' | 'history' | 'downloads' | 'archive' | 'passwords';
   pinnedOpen: boolean;
   favoritesOpen: boolean;
+  /** Folders start closed: one missing here has not been opened. */
   openFolders: Record<string, boolean>;
 }
 

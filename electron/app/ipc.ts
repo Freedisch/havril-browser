@@ -35,6 +35,10 @@ export function registerIpc({
     const tabId = tabs.tabIdFor(event.sender.id);
     if (tabId) miniPlayer.pictureInPictureChanged(tabId, active);
   });
+  ipcMain.on('browser:page-swipe', (event, deltaX: unknown, deltaY: unknown, elapsed: unknown) => {
+    if (!pageFrame(event) || !Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return;
+    tabs.swipe(event.sender, deltaX as number, deltaY as number, Number.isFinite(elapsed) && (elapsed as number) >= 0 ? elapsed as number : undefined);
+  });
   // Passwords: the menu under sign-in fields, filling, and offers to save. The frame's own origin decides what it gets.
   ipcMain.handle('vault:suggestions', (event) => {
     const frame = pageFrame(event);

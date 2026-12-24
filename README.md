@@ -6,12 +6,13 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 
 - Real Chromium-backed tabs
 - Spaces with isolated persistent browser sessions; swipe sideways over the sidebar to switch between them
+- Swipe right with two fingers over a page to go back, and left to go forward
 - Favorites, pinned tabs, recursively nested collapsible folders, and drag-and-drop organization
 - Two-page split view with independent pane focus and restored split sessions
 - Restoreable tab archive plus folder rename/delete actions
 - Right-click or use a tab’s ellipsis menu for split, favorite, pin, archive, and permanent-close actions
 - Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
-- Hideable sidebar that slides over the page while the pointer is at the window's left edge
+- Sidebar that starts hidden and slides over the page while the pointer is at the window's left edge; the toolbar button keeps it open
 - Inline address bar (`⌘L`), find in page (`⌘F`), and a new-tab popup (`⌘T` or `+`) to search, enter an address, switch between recent tabs in the current Space, or run a command. Press `Esc` to dismiss it without creating a tab.
 - Pages and the sidebar zoom together (`⌘+`, `⌘−`, `⌘0`), with the same zoom level across spaces and after restart
 - System appearance by default, with optional per-space Light and Dark overrides
