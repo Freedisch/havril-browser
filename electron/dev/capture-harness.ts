@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, type WebContents, type WebPreferences } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import type { Services } from '../app/services';
@@ -14,6 +14,11 @@ export { captureVault } from './credentials-check';
  * main features. Any failed check throws, so the run fails. Production code never imports this file.
  */
 export function captureHooks(services: Services): StartupHooks {
+  // Electron can leave the window running after an async assertion fails.
+  process.on('unhandledRejection', (error) => {
+    console.error('Capture failed', error);
+    app.exit(1);
+  });
   isolateBrowserImports(services);
   let navigationRequest = '';
   services.tabs.onNavigate = (target) => { navigationRequest = target; };
@@ -74,6 +79,15 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
   const image = await shell.window.webContents.capturePage();
   await writeFile(process.env.NORTHSTAR_CAPTURE_PATH!, image.toPNG());
   if (process.env.NORTHSTAR_CAPTURE_FIXTURE === '1') {
+    if (!tabs.activeView) throw new Error('Missing active tab');
+    for (const view of [shell.window, shell.palette, shell.sidebar, tabs.activeView]) {
+      // Electron exposes the effective preferences at runtime, outside its public typings.
+      const contents = view.webContents as WebContents & { getLastWebPreferences(): WebPreferences };
+      const prefs = contents.getLastWebPreferences();
+      if (!prefs.sandbox || !prefs.contextIsolation || prefs.nodeIntegration || !prefs.webSecurity) {
+        throw new Error(`Unsafe renderer preferences for webContents ${contents.id}`);
+      }
+    }
     const sidebarScrollCheck = await shell.window.webContents.executeJavaScript(`(() => {
       const sidebar = document.querySelector('.sidebar');
       const scroller = document.querySelector('.sidebar-scroll');
@@ -320,6 +334,7 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     await runSettingsChecks(services, capturePath);
     // Last, because it unloads and closes the other tabs too.
     await runIdleTabsCheck(services);
+    console.log('Havril capture checks passed');
   }
   if (process.env.NORTHSTAR_CAPTURE_AND_QUIT === '1') app.quit();
 }
