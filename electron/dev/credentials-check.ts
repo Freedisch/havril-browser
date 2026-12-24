@@ -60,9 +60,18 @@ function checkAssertion(json: { id: string; response: Record<string, string> }, 
  * Drives a real page through saving a password, filling it, creating a passkey and signing in with it from a dialog and
  * from the page's username field. Events come in as real input, as the page preload only trusts those.
  */
-export async function runCredentialChecks({ shell, tabs, vault, credentialPrompts, credentialSettings, verifier }: Services, capturePath: (suffix: string) => string) {
+export async function runCredentialChecks({ shell, tabs, db, vault, credentialPrompts, credentialSettings, verifier }: Services, capturePath: (suffix: string) => string) {
   const server = createServer((request, response) => {
     response.setHeader('content-type', 'text/html; charset=utf-8');
+    if (request.url === '/chooser') {
+      response.end('<form method="post" action="/callback"><button>Choose account</button></form>');
+      return;
+    }
+    if (request.url === '/callback' && request.method === 'POST') {
+      request.resume();
+      response.end(`<script>window.opener.postMessage('signed in', ${JSON.stringify(origin)}); window.close()</script>`);
+      return;
+    }
     if (request.method === 'POST') { request.resume(); response.end('<!doctype html><title>Signed in</title><p>Signed in.</p>'); return; }
     response.end(PAGE);
   });
@@ -92,6 +101,43 @@ export async function runCredentialChecks({ shell, tabs, vault, credentialPrompt
     const menuShows = (field: string) => waitFor(`the menu under ${field}`, () => page(`Boolean(document.querySelector('havril-autofill'))`));
     const prompt = <K extends string>(kind: K) => waitFor(`a ${kind} prompt`, () => credentialPrompts.current?.kind === kind ? credentialPrompts.current : undefined);
     const load = async () => { await contents.loadURL(`${origin}/`); contents.focus(); };
+
+    // The provider is on a different origin. Some SDKs only navigate the popup after window.open() returns.
+    const provider = origin.replace('localhost', '127.0.0.1');
+    for (const initiallyBlank of [false, true]) {
+      await load();
+      const opened = await page(`(() => {
+        const provider = ${JSON.stringify(provider)};
+        const popup = window.open(${initiallyBlank} ? '' : provider + '/chooser', 'signin', 'popup,width=500,height=600');
+        if (!popup) return false;
+        addEventListener('message', event => {
+          if (event.origin === provider && event.source === popup && event.data === 'signed in') window.signedIn = true;
+        });
+        if (${initiallyBlank}) popup.location = provider + '/chooser';
+        return true;
+      })()`);
+      if (!opened) throw new Error('Sign-in did not get a popup handle');
+      const popup = await waitFor('the account chooser', () => {
+        const child = tabs.focusedView()?.webContents;
+        if (child?.getURL() === `${provider}/chooser` && !child.isLoadingMainFrame()) return child;
+      });
+      const popupId = tabs.tabIdFor(popup.id);
+      if (!popupId || popup.session !== contents.session) throw new Error('Sign-in left its Space');
+      await popup.executeJavaScript(`document.querySelector('button').click()`, true);
+      await waitFor('the sign-in result', () => page('window.signedIn'));
+      await waitFor('the popup to close', () => popup.isDestroyed());
+      results[initiallyBlank ? 'blankPopup' : 'directPopup'] = tabs.focusedView()?.webContents === contents
+        && !db.listTabs().some((tab) => tab.id === popupId);
+    }
+
+    // A regular form targeting a new tab must keep its POST and Chromium's implicit noopener.
+    await page(`const form = document.querySelector('#login'); form.target = '_blank'; form.requestSubmit()`);
+    const submitted = await waitFor('a POST in a separate tab', () => {
+      const child = tabs.focusedView()?.webContents;
+      if (child && child !== contents && child.getTitle() === 'Signed in') return child;
+    });
+    results.formPopup = await submitted.executeJavaScript(`window.opener === null && !window.northstar && !window.require`);
+    tabs.close(tabs.tabIdFor(submitted.id)!);
 
     // Saving: send the form with a real click, then answer the sidebar.
     await load();
