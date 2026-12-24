@@ -10,6 +10,7 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Favorites, pinned tabs, recursively nested collapsible folders, and drag-and-drop organization
 - Two-page split view with independent pane focus and restored split sessions
 - Restoreable tab archive plus folder rename/delete actions
+- Background tabs free their memory after 30 minutes without use, and load again where you left them when you open them. Pages that play sound, show the mini-player, may be in a call or report unsaved work stay loaded. After 12 hours without use, tabs close into the archive, except pinned tabs, favorites and tabs in folders.
 - Right-click or use a tab’s ellipsis menu for split, favorite, pin, archive, and permanent-close actions
 - Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
 - Sidebar that starts hidden and slides over the page while the pointer is at the window's left edge; the toolbar button keeps it open

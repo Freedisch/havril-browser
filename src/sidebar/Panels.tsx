@@ -38,7 +38,7 @@ export function DownloadsPanel({ state, onClose }: PanelProps) {
 export function ArchivePanel({ state, onClose }: PanelProps) {
   return <section className="sidebar-panel">
     <div className="panel-heading"><h2>Archive</h2><button className="icon-button small" title="Close archive" onClick={onClose}><Icon name="close" /></button></div>
-    <p className="panel-description">Archived tabs stay local and can be restored anytime.</p>
+    <p className="panel-description">Archived tabs stay local and can be restored anytime. Tabs unused for 12 hours move here, except pinned tabs, favorites and tabs in folders.</p>
     <div className="panel-list">
       {state.archivedTabs.map((tab) => <button className="panel-row archive-row" key={tab.id} onClick={() => window.northstar.restoreTab(tab.id)}>
         <Favicon src={tab.favicon} fallback="archive" /><span><strong>{tab.title || tab.url}</strong><small>{state.spaces.find((space) => space.id === tab.spaceId)?.name ?? 'Space'} · {formatWhen(tab.lastActiveAt)}</small></span><em>Restore</em>
