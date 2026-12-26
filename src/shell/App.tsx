@@ -152,6 +152,15 @@ export function App() {
     setNotice(`Automatic mini-player ${enabled ? 'enabled' : 'disabled'}`);
   };
 
+  const { active, host, blocked, enabled } = state.adBlock;
+  const shieldTitle = !enabled ? 'Ad blocking is off in Settings'
+    : active ? `${blocked} requests blocked. Pause blocking on ${host} in this Space and reload`
+    : `Resume blocking on ${host} in this Space and reload`;
+  const toggleSiteBlocking = async () => {
+    const result = await window.northstar.toggleSiteBlocking(host);
+    if (result !== undefined) setNotice(`Ad blocking ${result ? 'resumed' : 'paused'} on ${host}`);
+  };
+
   return <main className="app-shell" data-appearance={theme.appearance} style={themeStyle}>
     <Sidebar state={state} ui={ui} hidden={!sidebarOpen} updateUi={updateUi} onRequest={handleRequest} />
     <section className={`browser-area ${findOpen ? 'finding' : ''}`}>
@@ -171,6 +180,11 @@ export function App() {
           setCommand(address); setCommandOpen(true); requestAnimationFrame(() => commandRef.current?.select());
         }}>
           <Icon name={address ? 'globe' : 'search'} /><span>{address || 'Search or enter an address'}</span><kbd>⌘L</kbd>
+        </button>}
+        {host && <button className="icon-button ad-shield" title={shieldTitle} aria-label={shieldTitle}
+          aria-pressed={active} disabled={!enabled} onClick={toggleSiteBlocking}>
+          <Icon name="shield" size={18} />
+          {active && blocked > 0 && <span aria-hidden="true">{blocked > 99 ? '99+' : blocked}</span>}
         </button>}
         {!sidebarOpen && <button className="icon-button" title="New tab" onClick={() => window.northstar.createTab()}><Icon name="plus" size={18} /></button>}
         {!sidebarOpen && downloading && <button className="icon-button busy" title="Downloads" onClick={() => { updateUi({ mode: 'downloads' }); setSidebarOpen(true); }}><Icon name="download" size={18} /></button>}
@@ -202,7 +216,7 @@ export function App() {
       onSave={() => window.northstar.saveSpaceTheme(editingSpace.id, themeEdit.draft)}
       onClose={() => setThemeEdit(null)} />}
     {nameRequest && <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />}
-    {settingsOpen && <SettingsDialog miniPlayerEnabled={state.miniPlayerEnabled} onToggleMiniPlayer={() => void window.northstar.toggleMiniPlayer()}
+    {settingsOpen && <SettingsDialog adBlockEnabled={enabled} miniPlayerEnabled={state.miniPlayerEnabled} onToggleMiniPlayer={() => void window.northstar.toggleMiniPlayer()}
       onManagePasswords={() => { setSettingsOpen(false); setSidebarOpen(true); updateUi({ mode: 'passwords' }); }}
       onClose={() => setSettingsOpen(false)} />}
   </main>;

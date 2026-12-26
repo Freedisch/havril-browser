@@ -175,6 +175,9 @@ button.section-label:hover { color: var(--ink); }
 .browser-area.finding { grid-template-rows: 44px 42px minmax(0, 1fr); }
 .toolbar { position: relative; display: flex; align-items: center; gap: 2px; padding-bottom: 6px; -webkit-app-region: drag; }
 .toolbar :is(button, form) { -webkit-app-region: no-drag; }
+.ad-shield { position: relative; }
+.ad-shield[aria-pressed="true"] { color: var(--ink); }
+.ad-shield span { position: absolute; bottom: 0; right: 0; min-width: 13px; padding: 0 2px; background: var(--ink); color: var(--frame); font: 700 10px/13px Archivo, sans-serif; font-variant-numeric: tabular-nums; border-radius: 3px; }
 .location-pill { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; max-width: 680px; height: 32px; margin: 0 auto; padding: 0 8px 0 11px; border-radius: var(--radius); background: var(--hover); text-align: left; }
 .location-pill .icon { color: var(--muted); }
 .location-pill span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
