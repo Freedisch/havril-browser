@@ -7,6 +7,7 @@ import { createServices } from './app/services';
 import { createWindow, type StartupHooks } from './app/window';
 import { BrowserDatabase } from './db/database';
 import { CredentialVault } from './db/vault';
+import { keepFiltersCurrent, loadFilters } from './features/adblock/lists';
 import { keychainCipher } from './features/credentials/keychain';
 
 chooseProfile();
@@ -21,7 +22,10 @@ app.whenReady().then(async () => {
   // The capture harness is development code: load it only for `npm run capture`.
   const capture = process.env.NORTHSTAR_CAPTURE_PATH ? await import('./dev/capture-harness.js') : undefined;
   const vault = capture ? capture.captureVault() : new CredentialVault(credentialsPath(), keychainCipher());
-  const services = createServices(new BrowserDatabase(databasePath()), vault);
+  const profile = app.getPath('userData');
+  const services = createServices(new BrowserDatabase(databasePath()), vault, await loadFilters(profile));
+  const { adBlocker } = services;
+  if (!capture) keepFiltersCurrent(profile, () => adBlocker.enabled, engine => { adBlocker.engine = engine; });
   const { spaces, zoom, miniPlayer, idleTabs, appearance, permissions, credentialPrompts, browserImports, openSettings } = services;
   installAppMenu(openSettings);
   spaces.clearPendingData();

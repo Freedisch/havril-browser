@@ -16,7 +16,8 @@ const archive = join(app, 'Contents/Resources/app.asar');
 const files = listPackage(archive);
 const manifest = JSON.parse(extractFile(archive, 'package.json').toString('utf8'));
 assert.equal(manifest.version, version);
-for (const file of [manifest.main, 'dist-renderer/index.html', 'dist-electron/native/keychain.node']) {
+for (const file of [manifest.main, 'dist-renderer/index.html', 'dist-electron/native/keychain.node',
+  'dist-electron/electron/preload/adblock-preload.js', 'filters/easylist.txt.gz', 'filters/easyprivacy.txt.gz']) {
   assert.ok(files.includes('/' + file), `Missing ${file}`);
 }
 for (const binary of [join(app, 'Contents/MacOS/Havril'), join(archive + '.unpacked', 'dist-electron/native/keychain.node')]) {

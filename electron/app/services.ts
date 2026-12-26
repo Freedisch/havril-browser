@@ -1,3 +1,4 @@
+import type { FiltersEngine } from '@ghostery/adblocker';
 import type { CredentialSettingsView } from '../../shared/credentials';
 import type { BrowserState } from '../../shared/types';
 import { Appearance } from '../browser/appearance';
@@ -11,6 +12,7 @@ import { SidebarOverlay } from '../browser/sidebar-overlay';
 import { TabManager } from '../browser/tabs';
 import type { BrowserDatabase } from '../db/database';
 import type { CredentialVault } from '../db/vault';
+import { AdBlocker } from '../features/adblock/adblock';
 import { BrowserImports } from '../features/credentials/browser-imports';
 import { UserVerifier } from '../features/credentials/keychain';
 import { CredentialManager } from '../features/credentials/manager';
@@ -30,11 +32,11 @@ import { Spaces } from '../features/spaces';
  * receives what it needs here instead of reaching for globals. Parts declared further down are only used inside
  * callbacks, which run after everything exists.
  */
-export function createServices(db: BrowserDatabase, vault: CredentialVault) {
+export function createServices(db: BrowserDatabase, vault: CredentialVault, filters: FiltersEngine) {
   const shell = new Shell();
 
   const publishState = () => {
-    if (shell.window?.isDestroyed()) return;
+    if (!shell.window || shell.window.isDestroyed()) return;
     const state = browserState();
     shell.window.webContents.send('browser:state', state);
     shell.sidebar.webContents.send('browser:state', state);
@@ -84,13 +86,15 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     automaticImport: browserImports.automatic, lastImport: credentialSettings.lastImport, neverSave: vault.listNeverSave()
   });
   const downloads = new Downloads(db, publishState);
+  const adBlocker = new AdBlocker(db, filters, publishState);
   const sessions = new SpaceSessions((spaceSession, partition) => {
+    adBlocker.attach(spaceSession, partition);
     attachSecurityKeyPicker(spaceSession, () => shell.window);
     permissions.attach(spaceSession, partition);
     downloads.attach(spaceSession);
     // Chromium is still using the page during this event.
     spaceSession.on('will-download', (_event, _item, page) => { if (page) setImmediate(() => tabs.closeEmptyPreview(page)); });
-  });
+  }, session => adBlocker.forget(session));
   const zoom = new PageZoom(db, () => tabs.pages(), () => { sidebar.relayout(); publishState(); });
   const appearance = new Appearance(db, shell, () => tabs.activeSpaceId);
   const preview = new LinkPreview(shell, appearance, () => permissions.current);
@@ -100,6 +104,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     spaceChanged: () => appearance.apply(),
     pageCreated: (page) => {
       permissions.watchPage(page);
+      adBlocker.watch(page);
       page.on('enter-html-full-screen', () => sidebar.close(false));
     },
     pageAdded: () => sidebar.raise(),
@@ -127,6 +132,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
       canGoBack: contents?.navigationHistory.canGoBack() ?? false,
       canGoForward: contents?.navigationHistory.canGoForward() ?? false,
       loading: contents?.isLoading() ?? false,
+      adBlock: adBlocker.status(contents),
       zoomFactor: zoom.factor,
       miniPlayerEnabled: miniPlayer.enabled, miniPlayerTabId: miniPlayer.tabId
     };
@@ -135,7 +141,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
   return {
     db, vault, shell, permissions, credentialPrompts, credentialSettings, credentialSettingsView, verifier, passkeys, passwords, credentials,
     browserImports, credentialsChanged, openSettings, sessions, zoom, tabs, appearance, sidebar, palette, shortcuts, miniPlayer, idleTabs, spaces, browserState,
-    publishState
+    publishState, adBlocker
   };
 }
 
