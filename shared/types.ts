@@ -85,6 +85,7 @@ export interface BrowserState {
   canGoForward: boolean;
   loading: boolean;
   zoomFactor: number;
+  adBlock: { enabled: boolean; host: string; active: boolean; blocked: number };
   miniPlayerEnabled: boolean;
   miniPlayerTabId?: string;
 }

@@ -10,11 +10,11 @@ import type { Services } from './services';
 
 /**
  * Every message the renderers can send. The preload (electron/preload/preload.ts) names the same channels.
- * Messages from web pages come only from electron/preload/page-preload.ts.
+ * Messages from web pages come only from the sandboxed page and ad blocker preloads.
  */
 export function registerIpc({
   db, shell, tabs, palette, sidebar, zoom, miniPlayer, permissions, credentialPrompts, credentialSettings, credentialSettingsView, passkeys, passwords,
-  credentials, browserImports, credentialsChanged, openSettings, spaces, browserState, publishState
+  credentials, browserImports, credentialsChanged, openSettings, spaces, browserState, publishState, adBlocker
 }: Services) {
   /** The frame that sent a message, if it is part of a tab's page. Page frames reach only the channels marked below. */
   const pageFrame = (event: IpcMainEvent | IpcMainInvokeEvent) => {
@@ -33,6 +33,14 @@ export function registerIpc({
   };
 
   // ---- From web pages ----
+  ipcMain.handle('adblock:styles', (event, tokens?: { ids: string[]; classes: string[] }) => {
+    const frame = pageFrame(event);
+    if (!frame) return;
+    const valid = (values: unknown) => Array.isArray(values) && values.length <= 1500
+      && values.every(value => typeof value === 'string' && value.length <= 100);
+    if (tokens && (!valid(tokens.ids) || !valid(tokens.classes))) return;
+    return adBlocker.styles(event.sender, frame.url, tokens);
+  });
   ipcMain.on('browser:picture-in-picture-state', (event, active: unknown) => {
     if (typeof active !== 'boolean') return;
     const tabId = tabs.tabIdFor(event.sender.id);

@@ -492,6 +492,7 @@ export class TabManager {
 
   private createView(tab: Page, popup?: WebContentsView): WebContentsView {
     const partition = spacePartition(tab.spaceId);
+    this.sessions.ensure(partition);
     // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
     const webPreferences = {
       partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true,
@@ -587,7 +588,6 @@ export class TabManager {
       // window.close() destroys the page itself. Browser-initiated closes have already removed it from the map.
       if (popup && this.views.get(tab.id) === view && !this.shell.window.isDestroyed()) this.close(tab.id);
     });
-    this.sessions.ensure(partition);
     this.views.set(tab.id, view);
     if (!popup) {
       const loading = unloaded?.entries.length ? contents.navigationHistory.restore(unloaded) : contents.loadURL(url);
