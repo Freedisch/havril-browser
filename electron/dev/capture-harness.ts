@@ -9,6 +9,7 @@ import type { Services } from '../app/services';
 import type { StartupHooks } from '../app/window';
 import { NEW_TAB_URL, normalizeInput } from '../browser/new-tab-page';
 import { spacePartition } from '../browser/sessions';
+import { runAdBlockChecks } from './adblock-check';
 import { isolateBrowserImports, runCredentialChecks, runSettingsChecks } from './credentials-check';
 import { runLinkPreviewCheck } from './link-preview-check';
 
@@ -335,6 +336,7 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     if (Object.values(importCheck).some((value) => !value)) throw new Error('Import persistence check failed');
     await runFullscreenCheck(services);
     await runHistorySwipeCheck(services);
+    await runAdBlockChecks(services);
     const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
     await runLinkPreviewCheck(services, capturePath);
     await runCredentialChecks(services, capturePath);
