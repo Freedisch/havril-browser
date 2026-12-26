@@ -5,6 +5,7 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 ## Current milestone
 
 - Real Chromium-backed tabs
+- Built-in Ghostery ad and tracker blocking, with YouTube player filtering and per-site controls in each Space
 - Spaces with isolated persistent browser sessions; swipe sideways over the sidebar to switch between them
 - Swipe right with two fingers over a page to go back, and left to go forward
 - Favorites, pinned tabs, recursively nested collapsible folders, and drag-and-drop organization
@@ -66,6 +67,14 @@ Pull requests targeting `main` run unit tests and a production build, security s
 Each push to `main` runs the same four workflows. Once they pass, GitHub Actions publishes the verified ZIP and checksum with generated release notes and a tag pointing to the tested commit. The app is ad-hoc signed and has no Apple notarization.
 
 The release version takes its major and minor numbers from `package.json` and its patch number from the Release workflow run number. With `0.1.0` in the repository, the first two runs build `v0.1.1` and `v0.1.2`. Failed runs can leave gaps. Reruns keep the same version. Version changes happen only in the packaging job's checkout.
+
+## Ad and tracker blocking
+
+Havril enables blocking by default. The shield beside the address shows the number of network requests blocked on the current page. Click it to pause or resume blocking for that hostname in this Space and reload the tab. Settings → General controls blocking across all Spaces. Reload other open pages to apply changes to their styles and player scripts.
+
+Ghostery matches requests locally against EasyList and EasyPrivacy. The first launch works offline using the bundled lists. When blocking is enabled, Havril downloads updates directly from `easylist.to` on first use and then every four days. It keeps the last working filters if an update fails. These downloads contain no browsing history, site cookies or page URLs. Blocked requests are counted in memory.
+
+On YouTube and its privacy-enhanced embeds, Havril also removes ad placements from the initial player data and subsequent player responses. This code ships with Havril. Filter updates cannot install JavaScript. YouTube changes how it serves ads, and some videos may take longer to start. The shield can restore the original player if a video fails.
 
 ## Project structure
 
