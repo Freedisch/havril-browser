@@ -33,6 +33,9 @@ export function registerIpc({
   };
 
   // ---- From web pages ----
+  ipcMain.on('adblock:enabled', event => {
+    event.returnValue = Boolean(pageFrame(event) && adBlocker.enabledFor(event.sender));
+  });
   ipcMain.handle('adblock:styles', (event, tokens?: { ids: string[]; classes: string[] }) => {
     const frame = pageFrame(event);
     if (!frame) return;
