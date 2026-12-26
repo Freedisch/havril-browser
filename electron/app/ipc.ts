@@ -210,6 +210,15 @@ export function registerIpc({
   ipcMain.handle('vault:allow-saving', (event, origin: string) => { fromShell(event); credentials.allowSaving(String(origin)); });
 
   // ---- Settings ----
+  ipcMain.handle('adblock:set-enabled', (event, enabled: unknown) => {
+    fromShell(event);
+    if (typeof enabled === 'boolean') adBlocker.setEnabled(enabled);
+  });
+  ipcMain.handle('adblock:toggle-site', (event, host: unknown) => {
+    fromShell(event);
+    const page = tabs.focusedView()?.webContents;
+    if (page && typeof host === 'string') return adBlocker.toggleSite(page, host);
+  });
   ipcMain.on('browser:open-settings', (event) => { if (isShell(event)) openSettings(); });
   ipcMain.handle('vault:settings', (event) => { fromShell(event); return credentialSettingsView(); });
   ipcMain.handle('vault:update-settings', (event, changes: unknown) => {

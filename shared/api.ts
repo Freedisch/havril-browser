@@ -47,6 +47,8 @@ export interface NorthstarAPI {
   stopFind(): Promise<void>;
   setZoom(direction: ZoomDirection): Promise<void>;
   toggleMiniPlayer(): Promise<boolean>;
+  setAdBlockEnabled(enabled: boolean): Promise<void>;
+  toggleSiteBlocking(host: string): Promise<boolean | undefined>;
   respondPermission(id: string, allow: boolean): Promise<void>;
   revealDownload(path: string): Promise<void>;
   respondCredentialPrompt(id: string, answer: CredentialAnswer): Promise<void>;
