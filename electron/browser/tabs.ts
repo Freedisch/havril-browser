@@ -6,6 +6,7 @@ import { sidewaysSwipe } from '../../shared/swipe';
 import type { BrowserTab, FindResult } from '../../shared/types';
 import { PAGE_PRELOAD } from '../paths';
 import type { BrowserDatabase } from '../db/database';
+import { attachDevTools } from './devtools';
 import { LinkClick, type LinkPreview } from './link-preview';
 import { NEW_TAB_URL, normalizeInput, restoredTabURL } from './new-tab-page';
 import type { PageZoom } from './page-zoom';
@@ -545,12 +546,15 @@ export class TabManager {
     contents.on('enter-html-full-screen', () => this.enterFullscreen(view));
     contents.on('leave-html-full-screen', () => this.leaveFullscreen(view));
     contents.on('render-process-gone', () => this.leaveFullscreen(view));
-    contents.on('focus', () => {
+    const focus = () => {
       // A detached page can finish loading and focus an input after its replacement is already visible.
       if (!this.preview.current && (view === this.activePage || view === this.splitPage)) this.focusedId = tab.id;
       this.found = undefined;
       this.publish();
-    });
+    };
+    contents.on('focus', focus);
+    contents.on('devtools-focused', focus);
+    attachDevTools(contents);
     contents.on('page-title-updated', (event) => { event.preventDefault(); this.updateTabFromView(tab, view); });
     contents.on('zoom-changed', (_event, direction) => this.zoom.change(direction));
     contents.on('did-navigate', (_event, target) => {

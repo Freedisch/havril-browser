@@ -24,6 +24,7 @@ import { IdleTabs } from '../features/idle-tabs';
 import { MiniPlayer } from '../features/mini-player/mini-player';
 import { PermissionPrompts } from '../features/permissions';
 import { Spaces } from '../features/spaces';
+import { installPageMenu } from './menu';
 
 /**
  * Creates every part of the browser and connects them. This is the one place that knows about all of them: each part
@@ -101,6 +102,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault) {
     pageCreated: (page) => {
       permissions.watchPage(page);
       page.on('enter-html-full-screen', () => sidebar.close(false));
+      installPageMenu(page, shell.window);
     },
     pageAdded: () => sidebar.raise(),
     shown: (tabId) => void miniPlayer.exit(tabId),
