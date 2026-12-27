@@ -9,8 +9,9 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Swipe right with two fingers over a page to go back, and left to go forward
 - Favorites, pinned tabs, recursively nested collapsible folders, and drag-and-drop organization
 - Two-page split view with independent pane focus and restored split sessions
+- Chromium DevTools for each tab, including the focused pane in split view. Right-click a page and choose **Inspect**, or find **Developer Tools** in the new-tab popup.
 - Restoreable tab archive plus folder rename/delete actions
-- Background tabs free their memory after an hour without use, and load again where you left them when you open them. Pages that play sound, show the mini-player, may be in a call or report unsaved work stay loaded. After 12 hours without use, tabs close into the archive, except pinned tabs, favorites and tabs in folders.
+- Background tabs free their memory after an hour without use, and load again where you left them when you open them. Pages with DevTools open, sound, the mini-player, a possible call or unsaved work stay loaded. After 12 hours without use, tabs close into the archive, except pinned tabs, favorites and tabs in folders.
 - Close a tab into the archive with its × button, or right-click it for split, favorite, pin, archive, and permanent-close actions
 - Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
 - Sidebar that starts hidden and slides over the page while the pointer is at the window's left edge; the toolbar button keeps it open
@@ -24,6 +25,16 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Import of saved passwords from Arc, Chrome and other Chromium browsers, at every launch if you like, and of passwords and passkeys from password-manager exports
 - Settings (`⌘,`) for passwords, browser imports and the mini-player
 - Read-only import of the current Arc `StorableSidebar.json` or an archive, preserving Space colors, favorites, pinned/Today placement, nested folder hierarchy, duplicates, and item ordering
+
+## Developer tools
+
+On macOS, use **View → Developer** or the shortcuts below. Drag the divider to resize DevTools. Its ⋮ menu lets you change the dock position or move DevTools into a separate window.
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Open or close DevTools | ⌘⌥I or F12 | Ctrl+Shift+I or F12 |
+| Open the JavaScript Console | ⌘⌥J | Ctrl+Shift+J |
+| Pick an element on the page | ⌘⌥C or ⌘⇧C | Ctrl+Shift+C |
 
 ## Run it
 

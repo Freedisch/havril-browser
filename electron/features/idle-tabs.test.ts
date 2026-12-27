@@ -11,6 +11,7 @@ function setup(t: TestContext) {
   t.after(() => db.close());
   const [space] = db.listSpaces();
   const audible = new Set<string>();
+  const inspected = new Set<string>();
   const calls = new Set<unknown>();
   const objecting = new Set<string>();
   const views = new Map<string, WebContentsView>();
@@ -31,13 +32,15 @@ function setup(t: TestContext) {
   /** A tab last used at time zero of the test's clock. */
   const tab = (loaded = true) => {
     const { id } = db.createTab(space.id, 'https://example.org');
-    if (loaded) views.set(id, { webContents: { isCurrentlyAudible: () => audible.has(id) } } as WebContentsView);
+    if (loaded) views.set(id, { webContents: {
+      isCurrentlyAudible: () => audible.has(id), isDevToolsOpened: () => inspected.has(id)
+    } } as WebContentsView);
     return id;
   };
   tabs.activeTabId = tab();
   const start = Date.now();
   return {
-    db, space, tabs, miniPlayer, audible, calls, objecting, views, unloads, tab,
+    db, space, tabs, miniPlayer, audible, inspected, calls, objecting, views, unloads, tab,
     after: (time: number) => idle.sweep(start + time),
     loaded: (id: string) => views.has(id),
     open: (id: string) => db.listTabs().some((candidate) => candidate.id === id)
@@ -81,22 +84,24 @@ test('pinned tabs, favorites and tabs in folders unload but never close', (t) =>
   for (const id of [pinned, favorite, filed]) assert.deepEqual([loaded(id), open(id)], [false, true]);
 });
 
-test('sound, the mini-player and calls keep a page, which then gets a full hour', (t) => {
-  const { tab, views, audible, calls, miniPlayer, after, loaded, open } = setup(t);
-  const [music, video, call] = [tab(), tab(), tab()];
+test('sound, the mini-player, calls and DevTools keep a page, which then gets a full hour', (t) => {
+  const { tab, views, audible, inspected, calls, miniPlayer, after, loaded, open } = setup(t);
+  const [music, video, call, debugging] = [tab(), tab(), tab(), tab()];
   audible.add(music);
+  inspected.add(debugging);
   miniPlayer.tabId = video;
   calls.add(views.get(call)!.webContents);
   const end = CLOSE_AFTER * 2;
   after(end);
-  for (const id of [music, video, call]) assert.equal(loaded(id), true);
+  for (const id of [music, video, call, debugging]) assert.equal(loaded(id), true);
   audible.clear();
+  inspected.clear();
   calls.clear();
   miniPlayer.tabId = undefined;
   after(end + UNLOAD_AFTER - MINUTE);
-  for (const id of [music, video, call]) assert.deepEqual([loaded(id), open(id)], [true, true]);
+  for (const id of [music, video, call, debugging]) assert.deepEqual([loaded(id), open(id)], [true, true]);
   after(end + UNLOAD_AFTER);
-  for (const id of [music, video, call]) assert.equal(loaded(id), false);
+  for (const id of [music, video, call, debugging]) assert.equal(loaded(id), false);
 });
 
 test('a page with unsaved work stays open and is asked again only an hour later', (t) => {
