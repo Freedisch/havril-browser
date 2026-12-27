@@ -10,6 +10,7 @@ import type { StartupHooks } from '../app/window';
 import { NEW_TAB_URL, normalizeInput } from '../browser/new-tab-page';
 import { spacePartition } from '../browser/sessions';
 import { isolateBrowserImports, runCredentialChecks, runSettingsChecks } from './credentials-check';
+import { runDevToolsCheck } from './devtools-check';
 import { runLinkPreviewCheck } from './link-preview-check';
 
 export { captureVault } from './credentials-check';
@@ -339,6 +340,7 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     await runLinkPreviewCheck(services, capturePath);
     await runCredentialChecks(services, capturePath);
     await runSettingsChecks(services, capturePath);
+    await runDevToolsCheck(services);
     // Last, because it unloads and closes the other tabs too.
     await runIdleTabsCheck(services);
     console.log('Havril capture checks passed');
