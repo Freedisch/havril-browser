@@ -1,3 +1,4 @@
+import { devToolsShortcut, runDevTools, type DevToolsAction } from './devtools';
 import { NEW_TAB_URL } from './new-tab-page';
 import type { PageZoom } from './page-zoom';
 import type { PaletteOverlay } from './palette-overlay';
@@ -15,8 +16,23 @@ export class Shortcuts {
     private readonly openSettings: () => void
   ) {}
 
+  readonly devTools = (action: DevToolsAction, sourceTabId?: string) => {
+    if (this.tabs.overlayOpen) return;
+    this.palette.dismiss();
+    // An undocked inspector can still have focus while its tab is in the background.
+    const page = sourceTabId ? this.tabs.view(sourceTabId)
+      : [...this.tabs.pages()].find(view => view.webContents.isDevToolsFocused()) ?? this.tabs.focusedView();
+    if (page) runDevTools(page.webContents, action);
+  };
+
   /** `sourceTabId` is the tab whose page had the keys, if any. */
   readonly handle = (event: Electron.Event, input: Electron.Input, sourceTabId = this.tabs.focusedTabId) => {
+    const action = devToolsShortcut(input);
+    if (action) {
+      event.preventDefault();
+      if (!input.isAutoRepeat) this.devTools(action, this.tabs.preview.current?.id ?? sourceTabId);
+      return;
+    }
     const primary = process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta;
     if (this.tabs.preview.current && input.type === 'keyDown' && !input.isComposing && !input.alt && !input.shift) {
       const key = input.key.toLowerCase();

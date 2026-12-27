@@ -3,6 +3,7 @@ import { resolveNavigationInput } from '../../shared/navigation';
 import { paletteTabs, type PaletteAction, type PaletteData } from '../../shared/tab-palette';
 import type { BrowserDatabase } from '../db/database';
 import type { Appearance } from './appearance';
+import { runDevTools } from './devtools';
 import type { Shell } from './shell';
 import type { TabManager } from './tabs';
 
@@ -44,6 +45,11 @@ export class PaletteOverlay {
     this.dismiss();
     if (!action) return;
     if (action.kind === 'command') {
+      if (action.command === 'devtools') {
+        const page = this.tabs.focusedView();
+        if (page) runDevTools(page.webContents, 'toggle');
+        return;
+      }
       this.shell.window.webContents.send('browser:palette-command', action.command);
       return;
     }

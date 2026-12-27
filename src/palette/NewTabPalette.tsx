@@ -14,7 +14,8 @@ const commands: { id: PaletteCommand; title: string; icon: IconName }[] = [
   { id: 'archive', title: 'Archived Tabs', icon: 'archive' },
   { id: 'passwords', title: 'Passwords', icon: 'key' },
   { id: 'settings', title: 'Settings', icon: 'gear' },
-  { id: 'import', title: 'Import from Arc', icon: 'import' }
+  { id: 'import', title: 'Import from Arc', icon: 'import' },
+  { id: 'devtools', title: 'Developer Tools', icon: 'code' }
 ];
 
 type Row = {
@@ -42,7 +43,7 @@ function results(data: PaletteData, query: string) {
     kind: 'switch', id: tab.id, url: tab.url, title: tab.title || siteLabel(tab.url),
     detail: siteLabel(tab.url), icon: 'globe', favicon: tab.favicon
   }));
-  const matches: Row[] = commands.filter(command => command.title.toLowerCase().includes(text.toLowerCase()))
+  const matches: Row[] = commands.filter(command => command.title.toLowerCase().includes(text.toLowerCase()) || command.id === text.toLowerCase())
     .map(command => ({ kind: 'command', ...command }));
   return [
     { label: 'Go To', rows: [target] },

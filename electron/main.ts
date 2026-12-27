@@ -23,7 +23,7 @@ app.whenReady().then(async () => {
   const vault = capture ? capture.captureVault() : new CredentialVault(credentialsPath(), keychainCipher());
   const services = createServices(new BrowserDatabase(databasePath()), vault);
   const { spaces, zoom, miniPlayer, idleTabs, appearance, permissions, credentialPrompts, browserImports, openSettings } = services;
-  installAppMenu(openSettings);
+  installAppMenu(openSettings, services.shortcuts.devTools);
   spaces.clearPendingData();
   zoom.restore();
   miniPlayer.restore();

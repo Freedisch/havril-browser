@@ -56,6 +56,7 @@ export class IdleTabs {
   }
 
   private isBusy(tabId: string, { webContents }: WebContentsView) {
-    return webContents.isCurrentlyAudible() || tabId === this.miniPlayer.tabId || this.permissions.mayBeInCall(webContents);
+    return webContents.isDevToolsOpened() || webContents.isCurrentlyAudible()
+      || tabId === this.miniPlayer.tabId || this.permissions.mayBeInCall(webContents);
   }
 }

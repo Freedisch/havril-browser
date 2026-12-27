@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { NorthstarAPI } from '../../shared/api';
 import type { PreviewData } from '../../shared/link-preview';
 import type { BrowserImportReport, CredentialAnswer, CredentialSettings } from '../../shared/credentials';
-import type { PaletteAction, PaletteCommand, PaletteData } from '../../shared/tab-palette';
+import type { PaletteAction, PaletteData, ShellCommand } from '../../shared/tab-palette';
 import type { SidebarRequest, SidebarUi } from '../../shared/sidebar-peek';
 import type { SpaceTheme } from '../../shared/space-theme';
 import type { BrowserState, Space } from '../../shared/types';
@@ -23,8 +23,8 @@ const api: NorthstarAPI = {
     return () => ipcRenderer.removeListener('browser:new-tab', handler);
   },
   finishNewTab: (action?: PaletteAction) => ipcRenderer.send('browser:finish-new-tab', action),
-  onPaletteCommand: (callback: (command: PaletteCommand) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, command: PaletteCommand) => callback(command);
+  onPaletteCommand: (callback: (command: ShellCommand) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, command: ShellCommand) => callback(command);
     ipcRenderer.on('browser:palette-command', handler);
     return () => ipcRenderer.removeListener('browser:palette-command', handler);
   },
