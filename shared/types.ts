@@ -55,6 +55,8 @@ export interface DownloadEntry {
 }
 
 export type MediaType = 'audio' | 'video';
+export interface SavedMediaPermission { origin: string; device: MediaType }
+export type PermissionAnswer = boolean | 'always';
 
 export interface PermissionRequest {
   id: string;

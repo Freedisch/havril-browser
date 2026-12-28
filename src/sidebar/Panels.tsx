@@ -63,8 +63,17 @@ export function permissionQuestion({ permission, mediaTypes }: PermissionRequest
 export function PermissionCard({ request }: { request: PermissionRequest }) {
   return <div className="permission-card">
     <div className="permission-title"><Icon name="shield" /><span>{permissionQuestion(request)}</span></div>
-    <p title={request.origin}>{request.origin}</p>
-    <small>{request.forPage ? 'Access ends when you reload or leave this page.' : 'This permission applies to this request only.'}</small>
-    <div><button onClick={() => window.northstar.respondPermission(request.id, false)}>Deny</button><button className="allow" onClick={() => window.northstar.respondPermission(request.id, true)}>{request.forPage ? 'Allow for page' : 'Allow once'}</button></div>
+    <p title={request.origin} className={request.forPage ? 'media-origin' : undefined}>{request.origin}</p>
+    <small>{request.forPage ? 'Always allow remembers this site in this Space. You can change it in Settings.' : 'This permission applies to this request only.'}</small>
+    <div><PermissionActions request={request} /></div>
   </div>;
+}
+
+export function PermissionActions({ request }: { request: PermissionRequest }) {
+  const { id, forPage } = request;
+  return <>
+    <button onClick={() => window.northstar.respondPermission(id, false)}>Deny</button>
+    <button className="allow" onClick={() => window.northstar.respondPermission(id, true)}>{forPage ? 'Allow for page' : 'Allow once'}</button>
+    {forPage && <button className="always-allow" onClick={() => window.northstar.respondPermission(id, 'always')}>Always allow</button>}
+  </>;
 }

@@ -56,7 +56,8 @@
   font-size: var(--text-sm);
   font-weight: 600;
 }
-.preview-question button.allow { margin-left: 5px; color: var(--raised); background: var(--ink); }
+.preview-question button + button { margin-left: 5px; }
+.preview-question button:last-child { color: var(--raised); background: var(--ink); }
 
 @media (prefers-reduced-motion: no-preference) {
   .preview-backdrop { animation: preview-dim 140ms ease-out; }

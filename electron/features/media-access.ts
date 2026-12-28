@@ -1,8 +1,17 @@
 import { app, dialog, shell, systemPreferences } from 'electron';
+import type { MediaType } from '../../shared/types';
+
+const needsMacConsent = () => process.platform === 'darwin'
+  && (app.isPackaged || !app.commandLine.hasSwitch('use-fake-device-for-media-stream'));
+
+/** A saved website permission can't override a later change in System Settings. */
+export function systemAllowsMedia(type: MediaType) {
+  return !needsMacConsent() || systemPreferences.getMediaAccessStatus(type === 'audio' ? 'microphone' : 'camera') === 'granted';
+}
 
 /** Ask macOS only after the user has approved this device for the requesting site. */
 export async function askForMediaAccess(device: 'camera' | 'microphone') {
-  if (process.platform !== 'darwin' || (!app.isPackaged && app.commandLine.hasSwitch('use-fake-device-for-media-stream'))) return true;
+  if (!needsMacConsent()) return true;
   const status = systemPreferences.getMediaAccessStatus(device);
   if (status === 'granted') return true;
   if (status === 'not-determined') return systemPreferences.askForMediaAccess(device);

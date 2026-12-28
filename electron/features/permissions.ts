@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { Session, WebContents } from 'electron';
-import type { MediaType, PermissionRequest } from '../../shared/types';
+import type { MediaType, PermissionAnswer, PermissionRequest } from '../../shared/types';
+import type { SavedMediaPermissions } from './saved-media';
 
 interface Pending {
   partition: string;
   owner?: WebContents; // Only the capture fixture has no page.
   request: PermissionRequest;
   callback: (allow: boolean) => void;
+  systemDevices?: MediaType[];
   askingSystem?: boolean;
 }
 
@@ -15,7 +17,7 @@ const needsInteraction = new Set([
 ]);
 const interactionWindowMs = 1500;
 
-/** Only the focused page can ask. Camera and microphone choices last at most one document. */
+/** Only the focused page can ask. Remember device access only when the user explicitly chooses it. */
 export class PermissionPrompts {
   private pending?: Pending;
   private interaction?: { page: WebContents; expires: number };
@@ -26,6 +28,8 @@ export class PermissionPrompts {
     private readonly changed: () => void,
     private readonly focusedPage: (systemDialog?: boolean) => WebContents | undefined,
     private readonly askForMediaAccess: (device: 'camera' | 'microphone') => Promise<boolean>,
+    readonly savedMedia: SavedMediaPermissions,
+    private readonly systemAllowsMedia: (type: MediaType) => boolean,
     private readonly now = () => performance.now()
   ) {}
 
@@ -86,10 +90,12 @@ export class PermissionPrompts {
       if (permission === 'fullscreen') return !!focusedOrigin(page, url);
       if (permission !== 'media' || !page || !details.isMainFrame) return false;
       const { mediaType, securityOrigin } = details;
+      const origin = URL.parse(url)?.origin;
+      if (!origin || (securityOrigin && origin !== URL.parse(securityOrigin)?.origin)
+        || (mediaType !== 'audio' && mediaType !== 'video')) return false;
       const grant = this.media.get(page);
-      return !!grant && grant.origin === URL.parse(url)?.origin
-        && (!securityOrigin || grant.origin === URL.parse(securityOrigin)?.origin)
-        && (mediaType === 'audio' || mediaType === 'video') && grant.devices.has(mediaType);
+      return (grant?.origin === origin && grant.devices.has(mediaType))
+        || (this.savedMedia.has(partition, origin, mediaType) && this.systemAllowsMedia(mediaType));
     });
     spaceSession.setPermissionRequestHandler((page, permission, callback, details) => {
       if (permission === 'automatic-fullscreen') return callback(false);
@@ -114,34 +120,48 @@ export class PermissionPrompts {
       // Never replace a question while the user is about to answer it.
       if (this.pending) return callback(false);
       const request: PermissionRequest = { id: randomUUID(), permission, origin };
+      const pending: Pending = { partition, owner: page, request, callback };
       if (permission === 'media') {
         if (!('mediaTypes' in details) || !details.mediaTypes?.length
           || details.mediaTypes.some(type => type !== 'audio' && type !== 'video')
           || (details.securityOrigin && URL.parse(details.securityOrigin)?.origin !== origin)) return callback(false);
         // A meeting can open the same device several times, including when switching inputs.
         // Embedded frames still have to ask every time.
-        const grant = details.isMainFrame && this.media.get(page);
-        request.mediaTypes = details.mediaTypes.filter(type => !grant || grant.origin !== origin || !grant.devices.has(type));
-        if (!request.mediaTypes.length) return callback(true);
+        const grant = details.isMainFrame ? this.media.get(page) : undefined;
+        const devices = details.mediaTypes.filter(type => grant?.origin !== origin || !grant.devices.has(type));
+        const saved = (type: MediaType) => details.isMainFrame && this.savedMedia.has(partition, origin, type);
+        request.mediaTypes = devices.filter(type => !saved(type));
         request.forPage = details.isMainFrame;
+        pending.systemDevices = devices.filter(type => !saved(type) || !this.systemAllowsMedia(type));
+        if (!pending.systemDevices.length) {
+          this.calls.add(page);
+          return callback(true);
+        }
+        // A saved site may still need a native prompt after an OS permission change.
+        if (!request.mediaTypes.length) {
+          this.pending = pending;
+          return void this.respond(request.id, true);
+        }
       }
-      this.pending = { partition, owner: page, request, callback };
+      this.pending = pending;
       this.changed();
     });
   }
 
-  async respond(id: string, allow: boolean) {
+  async respond(id: string, answer: PermissionAnswer) {
     const pending = this.pending;
     if (!pending || pending.askingSystem || pending.request.id !== id) return;
     const { owner, request, callback } = pending;
     const valid = () => !owner || (!owner.isDestroyed() && owner === this.focusedPage(pending.askingSystem));
     if (!valid()) return this.denyPending();
-    let allowed = allow === true;
+    const remember = answer === 'always' && request.permission === 'media' && request.forPage === true;
+    let allowed = answer === true || remember;
     let decision = request.mediaTypes;
-    if (allowed && owner && request.mediaTypes) {
+    if (allowed && owner && pending.systemDevices) {
       pending.askingSystem = true;
       this.changed();
-      for (const type of request.mediaTypes) {
+      decision = pending.systemDevices;
+      for (const type of pending.systemDevices) {
         try {
           allowed = await this.askForMediaAccess(type === 'audio' ? 'microphone' : 'camera');
         } catch {
@@ -158,16 +178,24 @@ export class PermissionPrompts {
       }
     }
     this.pending = undefined;
+    if (allowed && remember && owner && request.mediaTypes) {
+      try {
+        this.savedMedia.remember(pending.partition, request.origin, request.mediaTypes);
+      } catch {
+        allowed = false;
+        console.error('Could not save camera or microphone permission');
+      }
+    }
     if (owner && decision) {
       if (allowed) this.calls.add(owner);
       if (request.forPage) {
-        if (allowed) {
+        if (allowed && !remember && request.mediaTypes?.length) {
           const previous = this.media.get(owner);
           const devices = previous?.origin === request.origin ? previous.devices : new Set<MediaType>();
-          for (const type of decision) devices.add(type);
+          for (const type of request.mediaTypes) devices.add(type);
           this.media.set(owner, { origin: request.origin, devices });
         }
-        owner.send('browser:media-permission', decision, allowed);
+        owner.send('browser:media-permission', decision, allowed ? 'granted' : 'denied');
       }
     }
     callback(allowed);

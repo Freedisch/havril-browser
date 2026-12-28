@@ -24,8 +24,9 @@ import { CredentialSettingsStore } from '../features/credentials/settings';
 import { Downloads } from '../features/downloads';
 import { IdleTabs } from '../features/idle-tabs';
 import { MiniPlayer } from '../features/mini-player/mini-player';
-import { askForMediaAccess } from '../features/media-access';
+import { askForMediaAccess, systemAllowsMedia } from '../features/media-access';
 import { PermissionPrompts } from '../features/permissions';
+import { SavedMediaPermissions } from '../features/saved-media';
 import { Spaces } from '../features/spaces';
 import { installPageMenu } from './menu';
 
@@ -64,7 +65,7 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault, filt
   const permissions = new PermissionPrompts(publishState, (systemDialog) => {
     if (shell.window.isDestroyed() || (!systemDialog && !shell.window.isFocused()) || tabs.overlayOpen || palette.isOpen) return;
     return tabs.focusedView()?.webContents;
-  }, askForMediaAccess);
+  }, askForMediaAccess, new SavedMediaPermissions(db), systemAllowsMedia);
   const credentialPrompts = new CredentialPrompts(() => {
     // These questions show in the sidebar, which a preview covers.
     if (credentialPrompts.current) tabs.keepPreview();

@@ -1,23 +1,31 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import type { MediaAccessPermissionRequest, Session, WebContents } from 'electron';
+import { BrowserDatabase } from '../db/database';
 import { PermissionPrompts } from './permissions';
+import { SavedMediaPermissions } from './saved-media';
 
 type Handler = NonNullable<Parameters<Session['setPermissionRequestHandler']>[0]>;
 type Check = NonNullable<Parameters<Session['setPermissionCheckHandler']>[0]>;
 
-function setup(askForMediaAccess: (device: 'camera' | 'microphone') => Promise<boolean> = async () => true) {
+function setup(askForMediaAccess: (device: 'camera' | 'microphone') => Promise<boolean> = async () => true,
+  store: Pick<BrowserDatabase, 'getPreference' | 'setPreference'> = { getPreference: () => undefined, setPreference: () => {} },
+  partition = 'space', systemAllowsMedia = () => true) {
   let request!: Handler;
   let check!: Check;
   let now = 0;
   let focused: WebContents | undefined;
   let changes = 0;
-  const prompts = new PermissionPrompts(() => { changes++; }, () => focused, askForMediaAccess, () => now);
+  const prompts = new PermissionPrompts(() => { changes++; }, () => focused, askForMediaAccess,
+    new SavedMediaPermissions(store), systemAllowsMedia, () => now);
   prompts.attach({
     setPermissionRequestHandler: (handler: Handler) => { request = handler; },
     setPermissionCheckHandler: (handler: Check) => { check = handler; }
-  } as Session, 'space');
+  } as Session, partition);
 
   function page() {
     const events = new EventEmitter();
@@ -190,7 +198,7 @@ test('permission checks and repeat requests follow the device, origin, frame, ta
   assert.equal(check(first.contents, 'media', origin, microphone), false);
   await prompts.respond(prompts.current!.id, true);
   assert.deepEqual(audio, [true]);
-  assert.deepEqual(first.messages, [['browser:media-permission', ['audio'], true]]);
+  assert.deepEqual(first.messages, [['browser:media-permission', ['audio'], 'granted']]);
   assert.equal(check(first.contents, 'media', origin, microphone), true);
   assert.equal(check(first.contents, 'media', origin, camera), false);
   assert.equal(check(first.contents, 'media', origin, { isMainFrame: true }), false);
@@ -248,7 +256,7 @@ test('native access follows site consent, survives system blur and requires ever
   await prompts.respond(prompts.current!.id, true);
   assert.deepEqual(asked, ['microphone', 'camera']);
   assert.deepEqual(both, [false]);
-  assert.deepEqual(first.messages.at(-1), ['browser:media-permission', ['video'], false]);
+  assert.deepEqual(first.messages.at(-1), ['browser:media-permission', ['video'], 'denied']);
   assert.equal(prompts.mayBeInCall(first.contents), false);
   assert.equal(check(first.contents, 'media', 'https://site.test', { isMainFrame: true, mediaType: 'audio' }), false);
   const audio = first.ask('media', true, 'https://site.test', { mediaTypes: ['audio'] });
@@ -264,7 +272,7 @@ test('a late native approval cannot open devices after navigation or a tab chang
     const { first, second, prompts } = setup(() => native);
     const answers = first.ask('media');
     const id = prompts.current!.id;
-    const response = prompts.respond(id, true);
+    const response = prompts.respond(id, 'always');
     assert.equal(prompts.current, undefined);
     await prompts.respond(id, true);
     if (reason === 'switch') second.focus();
@@ -277,5 +285,86 @@ test('a late native approval cannot open devices after navigation or a tab chang
     assert.deepEqual(answers, [false]);
     assert.deepEqual(first.messages, []);
     assert.equal(prompts.mayBeInCall(first.contents), false);
+    assert.deepEqual(prompts.savedMedia.list('space'), []);
   }
+});
+
+test('Always allow survives a database restart and stays specific to the origin, device and Space', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'havril-media-'));
+  const file = join(directory, 'browser.sqlite');
+  let db = new BrowserDatabase(file);
+  t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
+  const origin = 'https://meet.google.com';
+  const audio = { mediaTypes: ['audio'] } satisfies Partial<MediaAccessPermissionRequest>;
+  const microphone = { isMainFrame: true, mediaType: 'audio' } as const;
+  const initial = setup(undefined, db);
+  const answers = initial.first.ask('media', true, origin + '/first', audio);
+  await initial.prompts.respond(initial.prompts.current!.id, 'always');
+  assert.deepEqual(answers, [true]);
+  initial.first.events.emit('did-navigate');
+  assert.deepEqual(initial.first.ask('media', true, origin + '/second', audio), [true]);
+  db.close();
+  db = new BrowserDatabase(file);
+  const { first, second, check, prompts, changes } = setup(undefined, db);
+  assert.equal(check(first.contents, 'media', origin + '/', microphone), true);
+  for (const other of ['https://meet.google.com.example', 'https://meet.google.com:444', 'http://meet.google.com']) {
+    assert.equal(check(first.contents, 'media', other, microphone), false);
+  }
+  assert.equal(check(first.contents, 'media', origin, { ...microphone, isMainFrame: false }), false);
+  assert.equal(check(first.contents, 'media', origin, { isMainFrame: true, mediaType: 'video' }), false);
+  assert.equal(prompts.mayBeInCall(first.contents), false);
+  assert.deepEqual(first.ask('media', true, origin, audio), [true]);
+  assert.equal(prompts.mayBeInCall(first.contents), true);
+  assert.equal(changes(), 0);
+  assert.deepEqual(second.ask('media', true, origin, audio), [false]);
+  const both = first.ask('media', true, origin);
+  assert.deepEqual(prompts.current?.mediaTypes, ['video']);
+  await prompts.respond(prompts.current!.id, 'always');
+  assert.deepEqual(both, [true]);
+  second.focus();
+  assert.deepEqual(second.ask('media', true, origin), [true]);
+  assert.deepEqual(second.ask('media', false, origin), []);
+  await prompts.respond(prompts.current!.id, false);
+  const otherSpace = setup(undefined, db, 'another');
+  assert.deepEqual(otherSpace.first.ask('media', true, origin), []);
+  prompts.savedMedia.remove('space', origin, 'audio');
+  assert.deepEqual(second.ask('media', true, origin), []);
+  assert.deepEqual(prompts.current?.mediaTypes, ['audio']);
+  const reopened = new SavedMediaPermissions(db);
+  assert.deepEqual(reopened.list('space'), [{ origin, device: 'video' }]);
+  reopened.clear('space');
+  assert.deepEqual(new SavedMediaPermissions(db).list('space'), []);
+});
+
+test('temporary, embedded, denied and failed native requests never create saved permissions', async () => {
+  const { first, prompts } = setup(async device => device === 'microphone');
+  const ask = async (answer: boolean | 'always', main: boolean, devices: Array<'audio' | 'video'>) => {
+    const result = first.ask('media', main, 'https://site.test', { mediaTypes: devices });
+    await prompts.respond(prompts.current!.id, answer);
+    first.events.emit('did-navigate');
+    assert.deepEqual(prompts.savedMedia.list('space'), []);
+    return result;
+  };
+  assert.deepEqual(await ask(true, true, ['audio']), [true]);
+  assert.deepEqual(await ask(false, true, ['audio']), [false]);
+  assert.deepEqual(await ask('always', false, ['audio']), [false]);
+  assert.deepEqual(await ask('always', true, ['audio', 'video']), [false]);
+  const notifications = first.ask('notifications');
+  await prompts.respond(prompts.current!.id, 'always');
+  assert.deepEqual(notifications, [false]);
+});
+
+test('remembered permissions still respect macOS and invalid stored data never grants a device', async () => {
+  const origin = 'https://site.test';
+  const { first, check, prompts } = setup(async () => false, {
+    getPreference: () => JSON.stringify([{ origin, device: 'audio' }, { origin, device: 'all' }, {}, null]),
+    setPreference: () => {}
+  }, 'space', () => false);
+  assert.deepEqual(prompts.savedMedia.list('space'), [{ origin, device: 'audio' }]);
+  assert.equal(check(first.contents, 'media', origin, { isMainFrame: true, mediaType: 'audio' }), false);
+  const answers = first.ask('media', true, origin, { mediaTypes: ['audio'] });
+  assert.equal(prompts.current, undefined);
+  await Promise.resolve();
+  assert.deepEqual(answers, [false]);
+  assert.equal(prompts.mayBeInCall(first.contents), false);
 });

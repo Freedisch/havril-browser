@@ -89,6 +89,7 @@ export class Spaces {
   }
 
   private async clearDeletedData(id: string) {
+    this.permissions.savedMedia.clear(spacePartition(id));
     await session.fromPartition(spacePartition(id)).clearData();
     this.db.finishSpaceCleanup(id);
   }

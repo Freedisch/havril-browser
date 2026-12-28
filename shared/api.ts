@@ -2,7 +2,7 @@ import type { BrowserImportReport, CredentialAnswer, CredentialImportResult, Cre
 import type { SidebarRequest, SidebarUi } from './sidebar-peek';
 import type { SpaceTheme } from './space-theme';
 import type { PaletteAction, PaletteData, ShellCommand } from './tab-palette';
-import type { BrowserState, Space } from './types';
+import type { BrowserState, MediaType, PermissionAnswer, SavedMediaPermission, Space } from './types';
 import type { PreviewAction, PreviewData } from './link-preview';
 
 export interface ArcImportResult { canceled: boolean; spaces: number; folders: number; tabs: number }
@@ -49,7 +49,9 @@ export interface NorthstarAPI {
   toggleMiniPlayer(): Promise<boolean>;
   setAdBlockEnabled(enabled: boolean): Promise<void>;
   toggleSiteBlocking(host: string): Promise<boolean | undefined>;
-  respondPermission(id: string, allow: boolean): Promise<void>;
+  respondPermission(id: string, answer: PermissionAnswer): Promise<void>;
+  mediaPermissions(): Promise<SavedMediaPermission[]>;
+  removeMediaPermission(origin: string, device: MediaType): Promise<SavedMediaPermission[]>;
   revealDownload(path: string): Promise<void>;
   respondCredentialPrompt(id: string, answer: CredentialAnswer): Promise<void>;
   listCredentials(): Promise<CredentialList>;

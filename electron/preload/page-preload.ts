@@ -99,14 +99,13 @@ function usesSwipe(path: EventTarget[], direction: number) {
 // Electron's boolean permission check reports "denied" even when the page hasn't asked yet. Some meeting sites
 // check that state before attempting getUserMedia. Only adjust what the page sees. Chromium and the browser
 // process still decide whether the page can access devices, labels or streams.
-function installMediaPermissionState(subscribe: (update: (types: MediaType[], allowed: boolean) => void) => void) {
+function installMediaPermissionState(subscribe: (update: (types: MediaType[], state: PermissionState) => void) => void) {
   const policy = (document as Document & { featurePolicy?: { allowsFeature(name: string): boolean } }).featurePolicy;
   if (!policy || !navigator.permissions) return;
   const states: Record<MediaType, PermissionState> = { audio: 'prompt', video: 'prompt' };
   const watching = new Map<WeakRef<PermissionStatus>, MediaType>();
   const cleanup = new FinalizationRegistry<WeakRef<PermissionStatus>>(ref => watching.delete(ref));
-  subscribe((types, allowed) => {
-    const state = allowed ? 'granted' : 'denied';
+  subscribe((types, state) => {
     const changed = types.filter(type => states[type] !== state);
     for (const type of changed) states[type] = state;
     for (const [ref, device] of watching) {
@@ -118,7 +117,8 @@ function installMediaPermissionState(subscribe: (update: (types: MediaType[], al
     const status = await query.call(this, descriptor);
     // Chromium names these PermissionStatus objects after the capture type.
     const type = status.name === 'audio_capture' ? 'audio' : status.name === 'video_capture' ? 'video' : undefined;
-    if (!type || status.state === 'granted' || !policy.allowsFeature(type === 'audio' ? 'microphone' : 'camera')) return status;
+    if (!type || !policy.allowsFeature(type === 'audio' ? 'microphone' : 'camera')) return status;
+    if (status.state === 'granted') states[type] = 'granted';
     const ref = new WeakRef(status);
     watching.set(ref, type);
     cleanup.register(status, ref);
@@ -128,8 +128,8 @@ function installMediaPermissionState(subscribe: (update: (types: MediaType[], al
 }
 
 if (process.isMainFrame && window.isSecureContext && /^https?:$/.test(location.protocol)) {
-  const subscribe = (update: (types: MediaType[], allowed: boolean) => void) => {
-    ipcRenderer.on('browser:media-permission', (_event, types: MediaType[], allowed: boolean) => update(types, allowed));
+  const subscribe = (update: (types: MediaType[], state: PermissionState) => void) => {
+    ipcRenderer.on('browser:media-permission', (_event, types: MediaType[], state: PermissionState) => update(types, state));
   };
   try {
     contextBridge.executeInMainWorld({ func: installMediaPermissionState, args: [subscribe] });

@@ -1,10 +1,12 @@
-import { ipcMain, shell as desktop, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { ipcMain, session, shell as desktop, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import type { ContentBounds, ZoomDirection } from '../../shared/api';
 import type { CredentialAnswer } from '../../shared/credentials';
 import type { SidebarRequest, SidebarUi } from '../../shared/sidebar-peek';
 import type { SpaceTheme } from '../../shared/space-theme';
 import type { PaletteAction } from '../../shared/tab-palette';
+import type { MediaType, PermissionAnswer } from '../../shared/types';
 import { NEW_TAB_URL, normalizeInput } from '../browser/new-tab-page';
+import { spacePartition } from '../browser/sessions';
 import { importArcSidebar } from '../features/arc-import/import-dialog';
 import type { Services } from './services';
 
@@ -184,12 +186,30 @@ export function registerIpc({
 
   // ---- Mini-player, permissions, downloads ----
   ipcMain.handle('browser:toggle-mini-player', () => miniPlayer.toggle());
-  ipcMain.handle('browser:respond-permission', (event, id: string, allow: boolean) => {
+  ipcMain.handle('browser:respond-permission', (event, id: string, answer: PermissionAnswer) => {
     const preview = isPreview(event);
     if (!preview) fromShell(event);
     // The click in the sidebar moved focus off the page. A call may request its other device immediately.
     if (preview || (permissions.current?.id === id && permissions.current.permission === 'media')) tabs.focusPage();
-    return permissions.respond(id, allow);
+    return permissions.respond(id, answer);
+  });
+  ipcMain.handle('browser:media-permissions', event => {
+    fromShell(event);
+    return permissions.savedMedia.list(spacePartition(tabs.activeSpaceId));
+  });
+  ipcMain.handle('browser:remove-media-permission', (event, origin: string, device: MediaType) => {
+    fromShell(event);
+    const partition = spacePartition(tabs.activeSpaceId);
+    if (permissions.savedMedia.has(partition, origin, device)) {
+      permissions.savedMedia.remove(partition, origin, device);
+      const space = session.fromPartition(partition);
+      for (const { webContents } of tabs.pages()) {
+        if (!webContents.isDestroyed() && webContents.session === space && URL.parse(webContents.getURL())?.origin === origin) {
+          webContents.send('browser:media-permission', [device], 'prompt');
+        }
+      }
+    }
+    return permissions.savedMedia.list(partition);
   });
   ipcMain.handle('vault:respond-prompt', (event, id: string, answer: CredentialAnswer) => {
     fromShell(event);
