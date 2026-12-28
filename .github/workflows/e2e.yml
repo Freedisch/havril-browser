@@ -27,6 +27,8 @@ jobs:
         run: |
           node -e "require('./dist-electron/native/keychain.node')"
           node --test dist-electron/electron/features/credentials/native-keychain.test.js
+      - name: Check sign-in persistence across a Havril update
+        run: node scripts/check-sessions.mjs
       - name: Run the browser checks against a local page
         timeout-minutes: 4
         shell: bash
