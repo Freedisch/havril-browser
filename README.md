@@ -15,6 +15,7 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Background tabs free their memory after an hour without use, and load again where you left them when you open them. Pages with DevTools open, sound, the mini-player, a possible call or unsaved work stay loaded. After 12 hours without use, tabs close into the archive, except pinned tabs, favorites and tabs in folders.
 - Close a tab into the archive with its × button, or right-click it for split, favorite, pin, archive, and permanent-close actions
 - Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
+- Floating Google Meet calls with live controls when switching tabs
 - Sidebar that starts hidden and slides over the page while the pointer is at the window's left edge; the toolbar button keeps it open
 - Inline address bar (`⌘L`), find in page (`⌘F`), and a new-tab popup (`⌘T` or `+`) to search, enter an address, switch between recent tabs in the current Space, or run a command. Press `Esc` to dismiss it without creating a tab.
 - Pages and the sidebar zoom together (`⌘+`, `⌘−`, `⌘0`), with the same zoom level across spaces and after restart
@@ -123,5 +124,7 @@ Some motion code comes from Melon, and the typeface is Archivo. See [THIRD_PARTY
 The editable source code is this directory (see [Project structure](#project-structure)). Browser organization, history, and download metadata live in `northstar.sqlite`. Saved passwords and passkeys live in `credentials.sqlite`, with passwords and private keys encrypted by a key in the macOS keychain. Chromium cookies and site storage use per-space Electron session partitions. The Arc importer defaults to the current `StorableSidebar.json`, reads it without modifying Arc, and copies only Space presentation, sidebar hierarchy, favorites, folder names, and HTTP(S) tab titles, URLs, activity times, placement, and ordering. Empty and nested folders are retained. Arc split-view wrappers are imported as adjacent sibling tabs because Havril manages split view independently. The sidebar importer never copies passwords, cookies, encryption keys, sessions, or WebAuthn credentials. Passwords are imported only when you choose a browser profile or a file in the Passwords panel.
 
 Automatic mini-player is enabled by default and can be toggled with the Picture-in-Picture button in the toolbar. It selects the largest visible, actively playing HTML5 video, uses Chromium's native Picture-in-Picture window, and returns the video to its page when the source tab becomes visible again. Sites can disable Picture-in-Picture, and canvas-rendered or some DRM-protected video may not be eligible.
+
+During a Google Meet call, switching tabs moves the meeting into a small, resizable window that stays on top. You can still use Meet's controls there. Select the Meet tab to bring it back, or close the small window to keep the call running in the background. The same Automatic mini-player setting controls both videos and meetings.
 
 See [PASSKEYS.md](PASSKEYS.md) for how Havril stores, fills and imports passwords and passkeys, and which passkeys can't be imported.

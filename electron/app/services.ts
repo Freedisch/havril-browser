@@ -116,7 +116,14 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault, filt
     hidden: (tabId) => void miniPlayer.request(tabId),
     closing: (tabId) => miniPlayer.tabClosing(tabId),
     forget: (tabId) => miniPlayer.forget(tabId),
-    input: (event, input, tabId) => shortcuts.handle(event, input, tabId),
+    input: (event, input, tabId) => {
+      if (tabId !== miniPlayer.meetingTabId) return shortcuts.handle(event, input, tabId);
+      // Keep call controls local to the mini-player. Closing its window must leave the call connected.
+      if (input.type === 'keyDown' && (process.platform === 'darwin' ? input.meta : input.control) && input.key.toLowerCase() === 'w') {
+        event.preventDefault();
+        void miniPlayer.exit(tabId);
+      }
+    },
     mouse: (event, mouse) => sidebar.watchEdge(event, mouse)
   });
   const sidebar = new SidebarOverlay(shell, zoom, tabs);

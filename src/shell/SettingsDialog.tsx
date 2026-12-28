@@ -74,7 +74,7 @@ export function SettingsDialog({ adBlockEnabled, miniPlayerEnabled, onToggleMini
         <Toggle label="Block ads and trackers" checked={adBlockEnabled} onChange={enabled => void window.northstar.setAdBlockEnabled(enabled)}
           detail="Ghostery filters requests locally in every Space. Use the toolbar shield to pause on one site. Reload open pages to apply all changes." />
         <Toggle label="Automatic mini-player" checked={miniPlayerEnabled} onChange={onToggleMiniPlayer}
-          detail="When you leave a tab with a playing video, it keeps playing in a small window." />
+          detail="Keep videos and active Google Meet calls in a small window when you switch tabs." />
       </section>
 
       <section aria-labelledby="settings-media">
