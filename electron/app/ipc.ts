@@ -185,9 +185,11 @@ export function registerIpc({
   // ---- Mini-player, permissions, downloads ----
   ipcMain.handle('browser:toggle-mini-player', () => miniPlayer.toggle());
   ipcMain.handle('browser:respond-permission', (event, id: string, allow: boolean) => {
-    if (isPreview(event)) tabs.focusPage();
-    else fromShell(event);
-    permissions.respond(id, allow);
+    const preview = isPreview(event);
+    if (!preview) fromShell(event);
+    // The click in the sidebar moved focus off the page. A call may request its other device immediately.
+    if (preview || (permissions.current?.id === id && permissions.current.permission === 'media')) tabs.focusPage();
+    return permissions.respond(id, allow);
   });
   ipcMain.handle('vault:respond-prompt', (event, id: string, answer: CredentialAnswer) => {
     fromShell(event);

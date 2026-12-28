@@ -24,6 +24,7 @@ import { CredentialSettingsStore } from '../features/credentials/settings';
 import { Downloads } from '../features/downloads';
 import { IdleTabs } from '../features/idle-tabs';
 import { MiniPlayer } from '../features/mini-player/mini-player';
+import { askForMediaAccess } from '../features/media-access';
 import { PermissionPrompts } from '../features/permissions';
 import { Spaces } from '../features/spaces';
 import { installPageMenu } from './menu';
@@ -60,10 +61,10 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault, filt
     shell.window.webContents.send('browser:palette-command', 'settings');
   };
 
-  const permissions = new PermissionPrompts(publishState, () => {
-    if (shell.window.isDestroyed() || !shell.window.isFocused() || tabs.overlayOpen || palette.isOpen) return;
+  const permissions = new PermissionPrompts(publishState, (systemDialog) => {
+    if (shell.window.isDestroyed() || (!systemDialog && !shell.window.isFocused()) || tabs.overlayOpen || palette.isOpen) return;
     return tabs.focusedView()?.webContents;
-  });
+  }, askForMediaAccess);
   const credentialPrompts = new CredentialPrompts(() => {
     // These questions show in the sidebar, which a preview covers.
     if (credentialPrompts.current) tabs.keepPreview();

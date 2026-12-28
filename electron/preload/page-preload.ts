@@ -1,6 +1,7 @@
 // Runs in every frame of every web page, in a world of its own the page's scripts can't reach. Sandboxed preloads can
 // only load Electron's own modules, so everything this file needs is in it.
 import { contextBridge, ipcRenderer } from 'electron';
+import type { MediaType } from '../../shared/types';
 
 // Let Chromium decide if the click opens a window. A normal navigation or a cancelled click stays with the site.
 window.addEventListener('click', event => {
@@ -91,6 +92,50 @@ function usesSwipe(path: EventTarget[], direction: number) {
       sent = event.timeStamp;
     });
   }, { capture: true, passive: true });
+}
+
+// ---- Camera and microphone ------------------------------------------------------------------------------------------
+
+// Electron's boolean permission check reports "denied" even when the page hasn't asked yet. Some meeting sites
+// check that state before attempting getUserMedia. Only adjust what the page sees. Chromium and the browser
+// process still decide whether the page can access devices, labels or streams.
+function installMediaPermissionState(subscribe: (update: (types: MediaType[], allowed: boolean) => void) => void) {
+  const policy = (document as Document & { featurePolicy?: { allowsFeature(name: string): boolean } }).featurePolicy;
+  if (!policy || !navigator.permissions) return;
+  const states: Record<MediaType, PermissionState> = { audio: 'prompt', video: 'prompt' };
+  const watching = new Map<WeakRef<PermissionStatus>, MediaType>();
+  const cleanup = new FinalizationRegistry<WeakRef<PermissionStatus>>(ref => watching.delete(ref));
+  subscribe((types, allowed) => {
+    const state = allowed ? 'granted' : 'denied';
+    const changed = types.filter(type => states[type] !== state);
+    for (const type of changed) states[type] = state;
+    for (const [ref, device] of watching) {
+      if (changed.includes(device)) ref.deref()?.dispatchEvent(new Event('change'));
+    }
+  });
+  const query = Permissions.prototype.query;
+  Permissions.prototype.query = async function (descriptor) {
+    const status = await query.call(this, descriptor);
+    // Chromium names these PermissionStatus objects after the capture type.
+    const type = status.name === 'audio_capture' ? 'audio' : status.name === 'video_capture' ? 'video' : undefined;
+    if (!type || status.state === 'granted' || !policy.allowsFeature(type === 'audio' ? 'microphone' : 'camera')) return status;
+    const ref = new WeakRef(status);
+    watching.set(ref, type);
+    cleanup.register(status, ref);
+    Object.defineProperty(status, 'state', { configurable: true, get: () => states[type] });
+    return status;
+  };
+}
+
+if (process.isMainFrame && window.isSecureContext && /^https?:$/.test(location.protocol)) {
+  const subscribe = (update: (types: MediaType[], allowed: boolean) => void) => {
+    ipcRenderer.on('browser:media-permission', (_event, types: MediaType[], allowed: boolean) => update(types, allowed));
+  };
+  try {
+    contextBridge.executeInMainWorld({ func: installMediaPermissionState, args: [subscribe] });
+  } catch (error) {
+    console.error('Havril could not initialize camera and microphone permission status', error);
+  }
 }
 
 // ---- Passkeys ---------------------------------------------------------------------------------------------------------

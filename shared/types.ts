@@ -54,10 +54,14 @@ export interface DownloadEntry {
   updatedAt: number;
 }
 
+export type MediaType = 'audio' | 'video';
+
 export interface PermissionRequest {
   id: string;
   permission: string;
   origin: string;
+  mediaTypes?: MediaType[];
+  forPage?: boolean;
 }
 
 export interface FindResult {

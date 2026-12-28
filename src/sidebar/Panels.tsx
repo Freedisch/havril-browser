@@ -1,4 +1,4 @@
-import type { BrowserState } from '@shared/types';
+import type { BrowserState, PermissionRequest } from '@shared/types';
 import { Favicon } from '../components/Favicon';
 import { Icon } from '../components/icons';
 import { formatBytes, formatWhen } from './format';
@@ -48,8 +48,11 @@ export function ArchivePanel({ state, onClose }: PanelProps) {
   </section>;
 }
 
-export function permissionQuestion(permission: string) {
+export function permissionQuestion({ permission, mediaTypes }: PermissionRequest) {
   switch (permission) {
+    case 'media':
+      if (mediaTypes?.length === 1) return mediaTypes[0] === 'audio' ? 'Use your microphone?' : 'Use your camera?';
+      return 'Use your camera and microphone?';
     case 'clipboard-read': return 'Allow clipboard access?';
     case 'geolocation': return 'Share your location?';
     case 'geolocation-approximate': return 'Share your approximate location?';
@@ -57,12 +60,11 @@ export function permissionQuestion(permission: string) {
   }
 }
 
-/** A site's request for a permission, answered for this request only. */
-export function PermissionCard({ request }: { request: NonNullable<BrowserState['permissionRequest']> }) {
+export function PermissionCard({ request }: { request: PermissionRequest }) {
   return <div className="permission-card">
-    <div className="permission-title"><Icon name="shield" /><span>{permissionQuestion(request.permission)}</span></div>
+    <div className="permission-title"><Icon name="shield" /><span>{permissionQuestion(request)}</span></div>
     <p title={request.origin}>{request.origin}</p>
-    <small>This permission applies to this request only.</small>
-    <div><button onClick={() => window.northstar.respondPermission(request.id, false)}>Deny</button><button className="allow" onClick={() => window.northstar.respondPermission(request.id, true)}>Allow once</button></div>
+    <small>{request.forPage ? 'Access ends when you reload or leave this page.' : 'This permission applies to this request only.'}</small>
+    <div><button onClick={() => window.northstar.respondPermission(request.id, false)}>Deny</button><button className="allow" onClick={() => window.northstar.respondPermission(request.id, true)}>{request.forPage ? 'Allow for page' : 'Allow once'}</button></div>
   </div>;
 }

@@ -39,7 +39,7 @@ export async function createWindow(services: Services, hooks: StartupHooks = {})
   });
   window.on('leave-full-screen', () => tabs.exitFullscreen());
   miniPlayer.watch(window);
-  window.on('blur', () => permissions.denyPending());
+  window.on('blur', () => permissions.windowBlurred());
   // A preview's own controls include the answer to its page's question.
   shell.palette.webContents.on('focus', () => { if (!tabs.preview.current) permissions.denyPending(); });
   window.on('closed', () => {

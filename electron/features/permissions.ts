@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Session, WebContents } from 'electron';
-import type { PermissionRequest } from '../../shared/types';
+import type { MediaType, PermissionRequest } from '../../shared/types';
 
 interface Pending {
   partition: string;
   owner?: WebContents; // Only the capture fixture has no page.
   request: PermissionRequest;
   callback: (allow: boolean) => void;
+  askingSystem?: boolean;
 }
 
 const needsInteraction = new Set([
@@ -14,19 +15,21 @@ const needsInteraction = new Set([
 ]);
 const interactionWindowMs = 1500;
 
-/** One question at a time, for the focused page only. No site gets a standing grant. */
+/** Only the focused page can ask. Camera and microphone choices last at most one document. */
 export class PermissionPrompts {
   private pending?: Pending;
   private interaction?: { page: WebContents; expires: number };
   private readonly calls = new WeakSet<WebContents>();
+  private readonly media = new WeakMap<WebContents, { origin: string; devices: Set<MediaType> }>();
 
   constructor(
     private readonly changed: () => void,
-    private readonly focusedPage: () => WebContents | undefined,
+    private readonly focusedPage: (systemDialog?: boolean) => WebContents | undefined,
+    private readonly askForMediaAccess: (device: 'camera' | 'microphone') => Promise<boolean>,
     private readonly now = () => performance.now()
   ) {}
 
-  get current() { return this.pending?.request; }
+  get current() { return this.pending?.askingSystem ? undefined : this.pending?.request; }
 
   /** The user let this page use the camera or microphone, and it has not navigated since. */
   mayBeInCall(page: WebContents) { return this.calls.has(page); }
@@ -40,6 +43,11 @@ export class PermissionPrompts {
     const cancel = () => {
       forget();
       if (this.pending?.owner === page) this.denyPending();
+    };
+    const reset = () => {
+      this.calls.delete(page);
+      this.media.delete(page);
+      cancel();
     };
 
     page.on('before-mouse-event', (_event, mouse) => {
@@ -61,10 +69,9 @@ export class PermissionPrompts {
     page.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
       if (isMainFrame && !isSameDocument) cancel();
     });
-    page.on('did-navigate', cancel);
-    page.on('did-navigate', () => this.calls.delete(page));
-    page.on('render-process-gone', cancel);
-    page.once('destroyed', cancel);
+    page.on('did-navigate', reset);
+    page.on('render-process-gone', reset);
+    page.once('destroyed', reset);
   }
 
   attach(spaceSession: Session, partition: string) {
@@ -75,8 +82,15 @@ export class PermissionPrompts {
     };
     // Chromium requires user activation for ordinary fullscreen, including the player's F shortcut.
     // Never grant the separate permission to enter fullscreen without a gesture.
-    spaceSession.setPermissionCheckHandler((page, permission, origin) =>
-      permission === 'fullscreen' && !!focusedOrigin(page, origin));
+    spaceSession.setPermissionCheckHandler((page, permission, url, details) => {
+      if (permission === 'fullscreen') return !!focusedOrigin(page, url);
+      if (permission !== 'media' || !page || !details.isMainFrame) return false;
+      const { mediaType, securityOrigin } = details;
+      const grant = this.media.get(page);
+      return !!grant && grant.origin === URL.parse(url)?.origin
+        && (!securityOrigin || grant.origin === URL.parse(securityOrigin)?.origin)
+        && (mediaType === 'audio' || mediaType === 'video') && grant.devices.has(mediaType);
+    });
     spaceSession.setPermissionRequestHandler((page, permission, callback, details) => {
       if (permission === 'automatic-fullscreen') return callback(false);
       // Declining eviction protection leaves ordinary cookies and site storage intact.
@@ -99,24 +113,80 @@ export class PermissionPrompts {
 
       // Never replace a question while the user is about to answer it.
       if (this.pending) return callback(false);
-      this.pending = { partition, owner: page, request: { id: randomUUID(), permission, origin }, callback };
+      const request: PermissionRequest = { id: randomUUID(), permission, origin };
+      if (permission === 'media') {
+        if (!('mediaTypes' in details) || !details.mediaTypes?.length
+          || details.mediaTypes.some(type => type !== 'audio' && type !== 'video')
+          || (details.securityOrigin && URL.parse(details.securityOrigin)?.origin !== origin)) return callback(false);
+        // A meeting can open the same device several times, including when switching inputs.
+        // Embedded frames still have to ask every time.
+        const grant = details.isMainFrame && this.media.get(page);
+        request.mediaTypes = details.mediaTypes.filter(type => !grant || grant.origin !== origin || !grant.devices.has(type));
+        if (!request.mediaTypes.length) return callback(true);
+        request.forPage = details.isMainFrame;
+      }
+      this.pending = { partition, owner: page, request, callback };
       this.changed();
     });
   }
 
-  respond(id: string, allow: boolean) {
-    if (!this.pending || this.pending.request.id !== id) return;
-    const { owner, request, callback } = this.pending;
+  async respond(id: string, allow: boolean) {
+    const pending = this.pending;
+    if (!pending || pending.askingSystem || pending.request.id !== id) return;
+    const { owner, request, callback } = pending;
+    const valid = () => !owner || (!owner.isDestroyed() && owner === this.focusedPage(pending.askingSystem));
+    if (!valid()) return this.denyPending();
+    let allowed = allow === true;
+    let decision = request.mediaTypes;
+    if (allowed && owner && request.mediaTypes) {
+      pending.askingSystem = true;
+      this.changed();
+      for (const type of request.mediaTypes) {
+        try {
+          allowed = await this.askForMediaAccess(type === 'audio' ? 'microphone' : 'camera');
+        } catch {
+          allowed = false;
+        }
+        // The native sheet can outlive the requesting page or even the entire window.
+        if (this.pending !== pending) return;
+        if (!valid()) return this.denyPending();
+        if (!allowed) {
+          // A combined call fails together, but macOS only rejected this device.
+          decision = [type];
+          break;
+        }
+      }
+    }
     this.pending = undefined;
-    const allowed = allow === true && (!owner || (owner === this.focusedPage() && !owner.isDestroyed()));
-    if (allowed && owner && request.permission === 'media') this.calls.add(owner);
+    if (owner && decision) {
+      if (allowed) this.calls.add(owner);
+      if (request.forPage) {
+        if (allowed) {
+          const previous = this.media.get(owner);
+          const devices = previous?.origin === request.origin ? previous.devices : new Set<MediaType>();
+          for (const type of decision) devices.add(type);
+          this.media.set(owner, { origin: request.origin, devices });
+        }
+        owner.send('browser:media-permission', decision, allowed);
+      }
+    }
     callback(allowed);
     this.changed();
   }
 
+  windowBlurred() {
+    // macOS takes focus while it asks for device access.
+    this.interaction = undefined;
+    if (!this.pending?.askingSystem) this.denyPending();
+  }
+
   denyPending() {
     this.interaction = undefined;
-    if (this.pending) this.respond(this.pending.request.id, false);
+    if (!this.pending) return;
+    const { callback } = this.pending;
+    this.pending = undefined;
+    callback(false);
+    this.changed();
   }
 
   denyFrom(partition: string) {
