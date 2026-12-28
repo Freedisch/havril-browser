@@ -14,6 +14,7 @@ import { isolateBrowserImports, runCredentialChecks, runSettingsChecks } from '.
 import { runDevToolsCheck } from './devtools-check';
 import { runLinkPreviewCheck } from './link-preview-check';
 import { runMediaCheck } from './media-check';
+import { runMeetingCheck } from './meeting-check';
 
 export { captureVault } from './credentials-check';
 
@@ -342,6 +343,7 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
     await runLinkPreviewCheck(services, capturePath);
     await runMediaCheck(services);
+    await runMeetingCheck(services);
     await runCredentialChecks(services, capturePath);
     await runSettingsChecks(services, capturePath);
     await runDevToolsCheck(services);
