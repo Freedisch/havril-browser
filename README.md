@@ -21,7 +21,8 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - System appearance by default, with optional per-space Light and Dark overrides
 - Local SQLite storage in the Electron user-data directory
 - Local browsing history and a download manager that saves into the system Downloads folder
-- One-time permissions for the focused tab. Sites can ask to read the clipboard or use your location only after a click or keyboard activation on the page. Ordinary paste works without a prompt. Havril quietly declines requests to protect site storage from eviction.
+- Camera and microphone access. Choose **Always allow** to remember the requested devices for that site in the current Space across restarts. **Allow for page** lasts until you reload or leave. Embedded frames ask each time. Remove saved access in **Settings → Camera and microphone**. On macOS, you may also need to allow Havril under **System Settings → Privacy & Security → Camera** and **Microphone**, then quit and reopen Havril.
+- Other permissions are one-time requests from the focused tab. Sites can ask to read the clipboard or use your location only after a click or keyboard activation on the page. Ordinary paste works without a prompt. Havril quietly declines requests to protect site storage from eviction.
 - Saved passwords and passkeys, encrypted with a key in the macOS keychain: autofill under sign-in fields, offers to save, Touch ID, and Havril's own passkeys for sites that support them
 - Import of saved passwords from Arc, Chrome and other Chromium browsers, at every launch if you like, and of passwords and passkeys from password-manager exports
 - Settings (`⌘,`) for passwords, browser imports and the mini-player
