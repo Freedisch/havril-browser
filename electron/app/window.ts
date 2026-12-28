@@ -27,7 +27,6 @@ export async function createWindow(services: Services, hooks: StartupHooks = {})
   const sidebarOverlay = createOverlay('sidebar', shortcuts.handle);
   shell.sidebar = sidebarOverlay.view;
   await loadRenderer(window.webContents);
-  await services.sessions.initialize(window.webContents);
   window.show();
   window.focus();
   window.moveTop();

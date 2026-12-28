@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -62,28 +61,7 @@ function checkAssertion(json: { id: string; response: Record<string, string> }, 
  * from the page's username field. Events come in as real input, as the page preload only trusts those.
  */
 export async function runCredentialChecks({ shell, tabs, db, vault, credentialPrompts, credentialSettings, verifier }: Services, capturePath: (suffix: string) => string) {
-  const agents = new Set<string | undefined>();
-  const languages = new Set<string | undefined>();
-  const hints = new Map<string, Array<string | string[] | undefined>>();
   const server = createServer((request, response) => {
-    const headers = request.headers;
-    agents.add(headers['user-agent']);
-    languages.add(headers['accept-language']);
-    hints.set(request.url ?? '', [headers['sec-ch-ua'], headers['sec-ch-ua-mobile'], headers['sec-ch-ua-platform']]);
-    if (request.url === '/worker.js') {
-      response.setHeader('content-type', 'text/javascript');
-      response.end(`self.onmessage = event => event.waitUntil(
-        fetch('/refresh', { method: 'POST' }).then(reply => event.source.postMessage(reply.ok && navigator.userAgent))
-      )`);
-      return;
-    }
-    if (request.url === '/signin' || request.url === '/refresh') {
-      request.resume();
-      response.writeHead(request.method === 'POST' && headers.cookie?.includes('fixture=ready') ? 200 : 403);
-      response.end();
-      return;
-    }
-    if (request.url === '/') response.setHeader('Set-Cookie', 'fixture=ready; HttpOnly; SameSite=Lax; Path=/');
     response.setHeader('content-type', 'text/html; charset=utf-8');
     if (request.url === '/chooser') {
       response.end('<form method="post" action="/callback"><button>Choose account</button></form>');
@@ -124,28 +102,6 @@ export async function runCredentialChecks({ shell, tabs, db, vault, credentialPr
     const prompt = <K extends string>(kind: K) => waitFor(`a ${kind} prompt`, () => credentialPrompts.current?.kind === kind ? credentialPrompts.current : undefined);
     const load = async () => { await contents.loadURL(`${origin}/`); contents.focus(); };
 
-    // The navigation, API call, background refresh and provider popup must belong to the same browser.
-    await load();
-    const identity = await Promise.race([page(`(async () => {
-      const signedIn = await fetch('/signin', { method: 'POST' });
-      const registration = await navigator.serviceWorker.register('/worker.js');
-      try {
-        const { active } = await navigator.serviceWorker.ready;
-        const worker = new Promise(resolve => {
-          navigator.serviceWorker.addEventListener('message', event => resolve(event.data), { once: true });
-        });
-        active.postMessage('refresh');
-        return { signedIn: signedIn.ok, agent: navigator.userAgent, language: navigator.language, worker: await worker };
-      } finally { await registration.unregister(); }
-    })()`), sleep(8000).then(() => { throw new Error('Timed out waiting for the sign-in worker'); })]);
-    assert.ok(identity.signedIn);
-    assert.equal(identity.worker, identity.agent);
-    assert.equal(identity.agent.includes(` Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 `), true);
-    assert.doesNotMatch(identity.agent, / (Havril|Electron)\//);
-    assert.ok(hints.has('/refresh'));
-    assert.deepEqual(hints.get('/'), hints.get('/signin'));
-    assert.match(String(hints.get('/signin')?.[0]), /"Chromium";v="/);
-
     // The provider is on a different origin. Some SDKs only navigate the popup after window.open() returns.
     const provider = origin.replace('localhost', '127.0.0.1');
     for (const initiallyBlank of [false, true]) {
@@ -173,13 +129,6 @@ export async function runCredentialChecks({ shell, tabs, db, vault, credentialPr
       results[initiallyBlank ? 'blankPopup' : 'directPopup'] = tabs.focusedView()?.webContents === contents
         && !db.listTabs().some((tab) => tab.id === popupId);
     }
-
-    assert.deepEqual(agents, new Set([identity.agent]));
-    assert.equal(languages.size, 1);
-    assert.equal([...languages][0]?.split(',')[0], identity.language);
-    assert.deepEqual(hints.get('/chooser'), hints.get('/signin'));
-    assert.deepEqual(hints.get('/callback'), hints.get('/signin'));
-    results.browserSession = true;
 
     // A regular form targeting a new tab must keep its POST and Chromium's implicit noopener.
     await page(`const form = document.querySelector('#login'); form.target = '_blank'; form.requestSubmit()`);

@@ -5,15 +5,12 @@ import { installAppMenu } from './app/menu';
 import { chooseProfile, credentialsPath, databasePath } from './app/profile';
 import { createServices } from './app/services';
 import { createWindow, type StartupHooks } from './app/window';
-import { chromiumUserAgent } from './browser/user-agent';
 import { BrowserDatabase } from './db/database';
 import { CredentialVault } from './db/vault';
 import { keepFiltersCurrent, loadFilters } from './features/adblock/lists';
 import { keychainCipher } from './features/credentials/keychain';
 
 chooseProfile();
-// Service workers use the app fallback even when the page that registered them uses a Space's session.
-app.userAgentFallback = chromiumUserAgent(app.userAgentFallback);
 
 // Remote debugging would let another program drive Havril's own pages, which can reach saved passwords and the keychain
 // access the user granted Havril. The packaged app refuses it; flip-fuses.mjs closes the Node.js ways in.
