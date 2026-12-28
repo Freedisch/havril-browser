@@ -1,8 +1,9 @@
 import type { BrowserImportReport, CredentialAnswer, CredentialImportResult, CredentialImportSource, CredentialList, CredentialSettings, CredentialSettingsView } from './credentials';
 import type { SidebarRequest, SidebarUi } from './sidebar-peek';
 import type { SpaceTheme } from './space-theme';
-import type { PaletteAction, PaletteCommand, PaletteData } from './tab-palette';
+import type { PaletteAction, PaletteData, ShellCommand } from './tab-palette';
 import type { BrowserState, Space } from './types';
+import type { PreviewAction, PreviewData } from './link-preview';
 
 export interface ArcImportResult { canceled: boolean; spaces: number; folders: number; tabs: number }
 export interface ContentBounds { x: number; y: number; width: number; height: number }
@@ -13,9 +14,11 @@ export type ZoomDirection = 'in' | 'out' | 'reset';
  * the renderers use it, so both sides change together.
  */
 export interface NorthstarAPI {
+  onPreview(callback: (data: PreviewData | null) => void): () => void;
+  previewAction(action: PreviewAction): void;
   onNewTab(callback: (data: PaletteData | null) => void): () => void;
   finishNewTab(action?: PaletteAction): void;
-  onPaletteCommand(callback: (command: PaletteCommand) => void): () => void;
+  onPaletteCommand(callback: (command: ShellCommand) => void): () => void;
   getState(): Promise<BrowserState>;
   createTab(input?: string): Promise<void>;
   selectTab(id: string): Promise<void>;
@@ -44,6 +47,8 @@ export interface NorthstarAPI {
   stopFind(): Promise<void>;
   setZoom(direction: ZoomDirection): Promise<void>;
   toggleMiniPlayer(): Promise<boolean>;
+  setAdBlockEnabled(enabled: boolean): Promise<void>;
+  toggleSiteBlocking(host: string): Promise<boolean | undefined>;
   respondPermission(id: string, allow: boolean): Promise<void>;
   revealDownload(path: string): Promise<void>;
   respondCredentialPrompt(id: string, answer: CredentialAnswer): Promise<void>;

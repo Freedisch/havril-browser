@@ -1,0 +1,64 @@
+.preview-backdrop {
+  --hover: color-mix(in srgb, var(--ink) 14%, var(--raised));
+  position: relative;
+  height: 100%;
+  background: rgb(10 10 18 / 39%);
+  user-select: none;
+}
+.preview-backdrop button { cursor: pointer; }
+.preview-shadow { position: absolute; box-shadow: 0 24px 80px #0006; pointer-events: none; }
+
+.preview-controls {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding-left: 10px;
+  color: #fff;
+}
+.preview-controls button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--ink);
+  background: var(--raised);
+  border-radius: 50%;
+}
+.preview-controls button:hover { background: var(--hover); }
+.preview-controls button:active { color: var(--raised); background: var(--ink); }
+.preview-controls .loader { margin-top: 4px; }
+
+.preview-question { position: absolute; bottom: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.preview-question > div {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 34px;
+  padding: 0 5px 0 12px;
+  color: var(--ink);
+  background: var(--raised);
+  border-radius: 17px;
+  font-size: var(--text-md);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+/* Cut a long address at its start. Its end names the site, so a page cannot hide that behind a familiar prefix. */
+.preview-question strong { min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; direction: rtl; font-weight: 600; }
+.preview-question span { margin: 0 14px 0 8px; color: var(--muted); }
+.preview-question button {
+  flex: none;
+  height: 24px;
+  padding: 0 11px;
+  color: var(--ink);
+  background: var(--hover);
+  border-radius: 12px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.preview-question button.allow { margin-left: 5px; color: var(--raised); background: var(--ink); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .preview-backdrop { animation: preview-dim 140ms ease-out; }
+  @keyframes preview-dim { from { background: transparent; } }
+}

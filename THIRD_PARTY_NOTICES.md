@@ -2,6 +2,12 @@
 
 Havril's own code is MIT licensed (see [LICENSE](LICENSE)). It includes the following work by others.
 
+## Ghostery and the EasyList authors
+
+Havril uses the unmodified [Ghostery adblocker](https://github.com/ghostery/adblocker) by Ghostery GmbH under the [Mozilla Public License 2.0](licenses/Ghostery-MPL-2.0.txt). Its source is available in the linked repository.
+
+The [EasyList authors](https://easylist.to/) publish [EasyList](https://easylist.to/easylist/easylist.txt) and [EasyPrivacy](https://easylist.to/easylist/easyprivacy.txt). Havril bundles unmodified gzip-compressed copies of version 202612262321 in `filters/` under [Creative Commons Attribution-ShareAlike 3.0 Unported](https://creativecommons.org/licenses/by-sa/3.0/). See the [list licensing terms](https://easylist.to/pages/licence.html).
+
 ## Drizzle ORM
 
 Havril uses [Drizzle ORM](https://github.com/drizzle-team/drizzle-orm) by the Drizzle Team for local SQLite storage.

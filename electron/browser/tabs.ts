@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { systemPreferences, WebContentsView, type NavigationEntry, type Session, type WebContents } from 'electron';
 import { PAGE_RADIUS, SPLIT_GAP } from '../../shared/layout';
 import type { ContentBounds } from '../../shared/api';
@@ -5,6 +6,8 @@ import { sidewaysSwipe } from '../../shared/swipe';
 import type { BrowserTab, FindResult } from '../../shared/types';
 import { PAGE_PRELOAD } from '../paths';
 import type { BrowserDatabase } from '../db/database';
+import { attachDevTools } from './devtools';
+import { LinkClick, type LinkPreview } from './link-preview';
 import { NEW_TAB_URL, normalizeInput, restoredTabURL } from './new-tab-page';
 import type { PageZoom } from './page-zoom';
 import { spacePartition, type SpaceSessions } from './sessions';
@@ -16,6 +19,8 @@ import type { Shell } from './shell';
 export interface TabHooks {
   /** Another tab is about to take the page area. */
   beforeShow(): void;
+  /** A clicked link is about to cover the page area. */
+  beforePreview(): void;
   /** The active Space changed. */
   spaceChanged(): void;
   /** A tab has a fresh page, before its first navigation. */
@@ -43,6 +48,8 @@ interface UnloadedPage {
   entries: NavigationEntry[];
 }
 
+type Page = Pick<BrowserTab, 'id' | 'spaceId' | 'url'>;
+
 /**
  * The open pages: one native view per loaded tab, the active tab, the optional split tab and the one with focus. Only this
  * class changes them, so it can keep them consistent.
@@ -58,6 +65,7 @@ export class TabManager {
   private focusedId?: string;
   private activePage?: WebContentsView;
   private splitPage?: WebContentsView;
+  private fullscreen?: { view: WebContentsView; enteredWindow: boolean };
   private bounds: ContentBounds = { x: 292, y: 52, width: 900, height: 700 };
   private overlay = false;
   private found?: FindResult;
@@ -73,6 +81,7 @@ export class TabManager {
     private readonly shell: Shell,
     private readonly zoom: PageZoom,
     private readonly sessions: SpaceSessions,
+    readonly preview: LinkPreview,
     private readonly publish: () => void,
     private readonly hooks: TabHooks
   ) {}
@@ -85,6 +94,7 @@ export class TabManager {
   get contentBounds(): Readonly<ContentBounds> { return this.bounds; }
   /** True while a dialog in the shell covers the page area, so the pages are hidden. */
   get overlayOpen() { return this.overlay; }
+  get pageFullscreen() { return !!this.fullscreen; }
   get findResult() { return this.found; }
 
   /** At startup, before any tab shows. */
@@ -94,6 +104,7 @@ export class TabManager {
   noteFocus(tabId: string) { this.focusedId = tabId; }
 
   focusedView() {
+    if (this.preview.current) return this.preview.current.view;
     return this.focusedId ? this.views.get(this.focusedId) : this.activePage;
   }
 
@@ -112,18 +123,29 @@ export class TabManager {
   }
 
   setOverlayOpen(open: boolean) {
+    if (open) this.closePreview();
     this.overlay = Boolean(open);
-    this.activePage?.setVisible(!this.overlay);
-    this.splitPage?.setVisible(!this.overlay);
+    if (open) this.exitFullscreen();
+    this.layout();
   }
 
   focusPage() {
     if (!this.overlay) this.focusedView()?.webContents.focus();
   }
 
-  private layout() {
-    const { activePage, splitPage, bounds } = this;
+  /** Keep the shell's latest page bounds for when the player exits, even as the window changes size. */
+  layout() {
+    const { activePage, splitPage, bounds, fullscreen } = this;
     if (!activePage) return;
+    activePage.setVisible(!this.overlay && (!fullscreen || fullscreen.view === activePage));
+    splitPage?.setVisible(!this.overlay && (!fullscreen || fullscreen.view === splitPage));
+    if (fullscreen) {
+      const [width, height] = this.shell.window.getContentSize();
+      fullscreen.view.setBounds({ x: 0, y: 0, width, height });
+      fullscreen.view.setBorderRadius(0);
+      return;
+    }
+    this.preview.relayout();
     if (!splitPage) {
       activePage.setBounds(bounds);
       activePage.setBorderRadius(PAGE_RADIUS);
@@ -136,12 +158,72 @@ export class TabManager {
     splitPage.setBorderRadius(PAGE_RADIUS);
   }
 
+  /** A page may take over an already fullscreen browser window. Leave that window fullscreen afterwards. */
+  private enterFullscreen(view: WebContentsView) {
+    if (this.fullscreen || this.overlay || view !== this.focusedView()) return;
+    const enteredWindow = !this.shell.window.isFullScreen();
+    this.fullscreen = { view, enteredWindow };
+    this.layout();
+    if (enteredWindow) this.shell.window.setFullScreen(true);
+  }
+
+  private leaveFullscreen(view: WebContentsView) {
+    if (this.fullscreen?.view !== view) return;
+    const { enteredWindow } = this.fullscreen;
+    this.fullscreen = undefined;
+    this.layout();
+    if (enteredWindow) this.shell.window.setFullScreen(false);
+  }
+
+  /** Switching tabs or leaving macOS fullscreen doesn't make Chromium exit the page's Fullscreen API. */
+  exitFullscreen() {
+    if (!this.fullscreen) return;
+    const { view } = this.fullscreen;
+    this.leaveFullscreen(view);
+    // Use an isolated world so a page cannot override the browser's exit action.
+    void view.webContents.executeJavaScriptInIsolatedWorld(1001, [
+      { code: 'if (document.fullscreenElement) document.exitFullscreen()' }
+    ]).catch(() => undefined); // The tab may have closed or navigated.
+  }
+
+  // ---- Link preview ------------------------------------------------------------------------------------------------
+
+  closePreview() {
+    const preview = this.preview.take();
+    if (!preview) return;
+    this.leaveFullscreen(preview.view);
+    this.views.delete(preview.id);
+    this.hooks.forget(preview.id);
+    preview.view.webContents?.close();
+    this.focusPage();
+    this.publish();
+  }
+
+  /** A link that turned into a download leaves its preview with no page to show. */
+  closeEmptyPreview(contents: WebContents) {
+    if (this.preview.current?.view.webContents === contents && !contents.getURL()) this.closePreview();
+  }
+
+  keepPreview() {
+    const preview = this.preview.take();
+    if (!preview) return;
+    const { view, id, spaceId, favicon } = preview;
+    this.leaveFullscreen(view);
+    // The existing page keeps its Chromium history, scroll position and any unsent form data.
+    const url = view.webContents.getURL() || preview.url;
+    this.db.createTab(spaceId, url, id);
+    this.db.updateTab(id, { title: view.webContents.getTitle() || url, favicon });
+    this.show(id);
+  }
+
   // ---- Showing tabs -------------------------------------------------------------------------------------------------
 
   show(tabId: string) {
     this.hooks.beforeShow();
     const tab = this.db.listTabs().find((candidate) => candidate.id === tabId);
     if (!tab) return;
+    this.closePreview();
+    if (tabId !== this.focusedId) this.exitFullscreen();
     if (tab.id === this.splitId && this.splitPage) {
       this.hooks.shown(tab.id);
       this.focusedId = tab.id;
@@ -179,7 +261,6 @@ export class TabManager {
     this.shell.window.contentView.addChildView(page);
     this.hooks.pageAdded();
     this.hooks.shown(tab.id);
-    page.setVisible(!this.overlay);
     this.layout();
     page.webContents.focus();
     this.publish();
@@ -188,6 +269,8 @@ export class TabManager {
   openSplit(tabId: string) {
     const tab = this.db.listTabs().find((candidate) => candidate.id === tabId && candidate.spaceId === this.spaceId);
     if (!tab || tab.id === this.activeId) return;
+    this.closePreview();
+    this.exitFullscreen();
     if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
     this.noteSplitLeft();
     this.splitId = tab.id;
@@ -197,13 +280,14 @@ export class TabManager {
     this.splitPage = page;
     this.shell.window.contentView.addChildView(page);
     this.hooks.pageAdded();
-    page.setVisible(!this.overlay);
     this.layout();
     page.webContents.focus();
     this.publish();
   }
 
   closeSplit() {
+    this.closePreview();
+    this.exitFullscreen();
     if (this.splitPage) {
       this.hooks.hidden(this.splitId);
       this.shell.window.contentView.removeChildView(this.splitPage);
@@ -258,10 +342,13 @@ export class TabManager {
   }
 
   private remove(tabId: string, archive: boolean) {
+    if (this.preview.current?.id === tabId) return this.closePreview();
+    if (tabId === this.activeId || tabId === this.splitId) this.closePreview();
     this.unloaded.delete(tabId);
     const view = this.views.get(tabId);
     const openerId = view && this.openers.get(view);
     if (view) {
+      this.leaveFullscreen(view);
       this.hooks.closing(tabId);
       if (view === this.activePage || view === this.splitPage) this.shell.window.contentView.removeChildView(view);
       this.views.delete(tabId);
@@ -308,6 +395,8 @@ export class TabManager {
   /** Closes every page of a deleted Space. `detach` also clears the page area, when another Space takes over. */
   closeSpace(spaceSession: Session, detach: boolean) {
     if (detach) {
+      this.closePreview();
+      if (this.fullscreen) this.leaveFullscreen(this.fullscreen.view);
       if (this.activePage) this.shell.window.contentView.removeChildView(this.activePage);
       if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
       this.activePage = this.splitPage = undefined;
@@ -324,6 +413,8 @@ export class TabManager {
 
   /** The window closed: forget what was showing. Call `closeAll` once the overlays are gone too. */
   detach() {
+    this.preview.take();
+    this.fullscreen = undefined;
     this.activePage = this.splitPage = undefined;
     this.activeId = this.splitId = this.focusedId = undefined;
     this.found = undefined;
@@ -399,11 +490,14 @@ export class TabManager {
 
   // ---- Page views ---------------------------------------------------------------------------------------------------
 
-  private createView(tab: BrowserTab, popup?: WebContentsView): WebContentsView {
+  private createView(tab: Page, popup?: WebContentsView): WebContentsView {
     const partition = spacePartition(tab.spaceId);
+    this.sessions.ensure(partition);
     // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
     const webPreferences = {
-      partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true
+      partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true,
+      // The tab manager owns the window transition, including when a fullscreen tab is closed or replaced.
+      disableHtmlFullscreenWindowResize: true
     };
     const view = popup ?? new WebContentsView({ webPreferences });
     const contents = view.webContents;
@@ -415,8 +509,18 @@ export class TabManager {
     let returning = Boolean(unloaded?.entries.length);
     const setPageBackground = (target: string) => view.setBackgroundColor(target === NEW_TAB_URL ? '#00000000' : '#ffffff');
     setPageBackground(url);
-    contents.setWindowOpenHandler(({ url }) => {
+    const link = new LinkClick();
+    contents.ipc.on('browser:link-click', (_event, target: unknown) => link.remember(target));
+    contents.on('did-navigate', () => link.remember(undefined));
+    contents.setWindowOpenHandler(details => {
+      const { url } = details;
+      const previewLink = link.matches(details) && view === this.focusedView() && contents.isFocused() && !this.overlay;
       if (url !== 'about:blank' && !/^https?:\/\//i.test(url)) return { action: 'deny' };
+      if (previewLink && this.preview.current?.view === view) {
+        // Keep following links in the same preview. Back returns to the previous destination.
+        void contents.loadURL(url, { httpReferrer: details.referrer }).catch(() => undefined);
+        return { action: 'deny' };
+      }
       // Adopt Chromium's child in a tab. Loading the URL ourselves loses window.opener, form POSTs and the handle
       // a sign-in page needs to navigate an initially blank popup and receive its result.
       return {
@@ -424,17 +528,34 @@ export class TabManager {
         outlivesOpener: true,
         overrideBrowserWindowOptions: { webPreferences },
         createWindow: (options) => {
-          const child = this.db.createTab(tab.spaceId, url);
+          // A sign-in popup needs a live opener even when launched from the preview.
+          if (this.preview.current?.view === view) this.keepPreview();
+          const child = previewLink ? { id: randomUUID(), spaceId: tab.spaceId, url } : this.db.createTab(tab.spaceId, url);
           const page = this.createView(child, new WebContentsView(options));
           this.openers.set(page, tab.id);
-          this.show(child.id);
+          if (previewLink) {
+            this.exitFullscreen();
+            this.hooks.beforePreview();
+            this.preview.show({ ...child, view: page });
+          } else this.show(child.id);
           return page.webContents;
         }
       };
     });
     contents.on('before-input-event', (event, input) => this.hooks.input(event, input, tab.id));
     contents.on('before-mouse-event', (event, mouse) => this.hooks.mouse(event, mouse));
-    contents.on('focus', () => { this.focusedId = tab.id; this.found = undefined; this.publish(); });
+    contents.on('enter-html-full-screen', () => this.enterFullscreen(view));
+    contents.on('leave-html-full-screen', () => this.leaveFullscreen(view));
+    contents.on('render-process-gone', () => this.leaveFullscreen(view));
+    const focus = () => {
+      // A detached page can finish loading and focus an input after its replacement is already visible.
+      if (!this.preview.current && (view === this.activePage || view === this.splitPage)) this.focusedId = tab.id;
+      this.found = undefined;
+      this.publish();
+    };
+    contents.on('focus', focus);
+    contents.on('devtools-focused', focus);
+    attachDevTools(contents);
     contents.on('page-title-updated', (event) => { event.preventDefault(); this.updateTabFromView(tab, view); });
     contents.on('zoom-changed', (_event, direction) => this.zoom.change(direction));
     contents.on('did-navigate', (_event, target) => {
@@ -450,6 +571,10 @@ export class TabManager {
     contents.on('did-start-loading', () => this.publish());
     contents.on('did-stop-loading', () => this.publish());
     contents.on('page-favicon-updated', (_event, favicons) => {
+      if (this.preview.current?.view === view) {
+        this.preview.current.favicon = favicons[0];
+        return;
+      }
       this.db.updateTab(tab.id, { favicon: favicons[0] }); this.publish();
     });
     contents.on('found-in-page', (_event, result) => {
@@ -458,11 +583,11 @@ export class TabManager {
       this.publish();
     });
     contents.on('destroyed', () => {
+      this.leaveFullscreen(view);
       this.hooks.forget(tab.id);
       // window.close() destroys the page itself. Browser-initiated closes have already removed it from the map.
       if (popup && this.views.get(tab.id) === view && !this.shell.window.isDestroyed()) this.close(tab.id);
     });
-    this.sessions.ensure(partition);
     this.views.set(tab.id, view);
     if (!popup) {
       const loading = unloaded?.entries.length ? contents.navigationHistory.restore(unloaded) : contents.loadURL(url);
@@ -471,15 +596,15 @@ export class TabManager {
     return view;
   }
 
-  private updateTabFromView(tab: BrowserTab, view: WebContentsView) {
+  private updateTabFromView(tab: Page, view: WebContentsView) {
     const url = view.webContents.getURL();
     const title = view.webContents.getTitle() || (url === NEW_TAB_URL ? 'New Tab' : url);
-    this.db.updateTab(tab.id, { url, title });
+    if (this.preview.current?.view !== view) this.db.updateTab(tab.id, { url, title });
     this.db.updateLatestHistoryTitle(tab.id, url, title);
     this.publish();
   }
 
-  private recordVisit(tab: BrowserTab, view: WebContentsView) {
+  private recordVisit(tab: Page, view: WebContentsView) {
     this.updateTabFromView(tab, view);
     const url = view.webContents.getURL();
     this.db.recordHistory(tab.id, url, view.webContents.getTitle() || url);

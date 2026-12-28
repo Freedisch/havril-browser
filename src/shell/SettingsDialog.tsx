@@ -12,6 +12,7 @@ const when = (at: number) => {
 };
 
 interface Props {
+  adBlockEnabled: boolean;
   miniPlayerEnabled: boolean;
   onToggleMiniPlayer(): void;
   onManagePasswords(): void;
@@ -19,7 +20,7 @@ interface Props {
 }
 
 /** Havril's settings, opened with ⌘, the gear at the bottom of the sidebar, or Settings in the new-tab palette. */
-export function SettingsDialog({ miniPlayerEnabled, onToggleMiniPlayer, onManagePasswords, onClose }: Props) {
+export function SettingsDialog({ adBlockEnabled, miniPlayerEnabled, onToggleMiniPlayer, onManagePasswords, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<CredentialSettingsView | null>(null);
   const [importing, setImporting] = useState(false);
@@ -57,6 +58,8 @@ export function SettingsDialog({ miniPlayerEnabled, onToggleMiniPlayer, onManage
     <div className="settings-body">
       <section aria-labelledby="settings-general">
         <h3 id="settings-general">General</h3>
+        <Toggle label="Block ads and trackers" checked={adBlockEnabled} onChange={enabled => void window.northstar.setAdBlockEnabled(enabled)}
+          detail="Ghostery filters requests locally in every Space. Use the toolbar shield to pause on one site. Reload open pages to apply all changes." />
         <Toggle label="Automatic mini-player" checked={miniPlayerEnabled} onChange={onToggleMiniPlayer}
           detail="When you leave a tab with a playing video, it keeps playing in a small window." />
       </section>

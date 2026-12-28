@@ -5,12 +5,14 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 ## Current milestone
 
 - Real Chromium-backed tabs
+- Built-in Ghostery ad and tracker blocking, with YouTube player filtering and per-site controls in each Space
 - Spaces with isolated persistent browser sessions; swipe sideways over the sidebar to switch between them
 - Swipe right with two fingers over a page to go back, and left to go forward
 - Favorites, pinned tabs, recursively nested collapsible folders, and drag-and-drop organization
 - Two-page split view with independent pane focus and restored split sessions
+- Chromium DevTools for each tab, including the focused pane in split view. Right-click a page and choose **Inspect**, or find **Developer Tools** in the new-tab popup.
 - Restoreable tab archive plus folder rename/delete actions
-- Background tabs free their memory after an hour without use, and load again where you left them when you open them. Pages that play sound, show the mini-player, may be in a call or report unsaved work stay loaded. After 12 hours without use, tabs close into the archive, except pinned tabs, favorites and tabs in folders.
+- Background tabs free their memory after an hour without use, and load again where you left them when you open them. Pages with DevTools open, sound, the mini-player, a possible call or unsaved work stay loaded. After 12 hours without use, tabs close into the archive, except pinned tabs, favorites and tabs in folders.
 - Close a tab into the archive with its × button, or right-click it for split, favorite, pin, archive, and permanent-close actions
 - Automatic native mini-player for actively playing HTML5 video when leaving its tab or the Havril window
 - Sidebar that starts hidden and slides over the page while the pointer is at the window's left edge; the toolbar button keeps it open
@@ -24,6 +26,16 @@ Havril is an independent, local-first, sidebar-first desktop browser inspired by
 - Import of saved passwords from Arc, Chrome and other Chromium browsers, at every launch if you like, and of passwords and passkeys from password-manager exports
 - Settings (`⌘,`) for passwords, browser imports and the mini-player
 - Read-only import of the current Arc `StorableSidebar.json` or an archive, preserving Space colors, favorites, pinned/Today placement, nested folder hierarchy, duplicates, and item ordering
+
+## Developer tools
+
+On macOS, use **View → Developer** or the shortcuts below. Drag the divider to resize DevTools. Its ⋮ menu lets you change the dock position or move DevTools into a separate window.
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Open or close DevTools | ⌘⌥I or F12 | Ctrl+Shift+I or F12 |
+| Open the JavaScript Console | ⌘⌥J | Ctrl+Shift+J |
+| Pick an element on the page | ⌘⌥C or ⌘⇧C | Ctrl+Shift+C |
 
 ## Run it
 
@@ -56,6 +68,14 @@ Each push to `main` runs the same four workflows. Once they pass, GitHub Actions
 
 The release version takes its major and minor numbers from `package.json` and its patch number from the Release workflow run number. With `0.1.0` in the repository, the first two runs build `v0.1.1` and `v0.1.2`. Failed runs can leave gaps. Reruns keep the same version. Version changes happen only in the packaging job's checkout.
 
+## Ad and tracker blocking
+
+Havril enables blocking by default. The shield beside the address shows the number of network requests blocked on the current page. Click it to pause or resume blocking for that hostname in this Space and reload the tab. Settings → General controls blocking across all Spaces. Reload other open pages to apply changes to their styles and player scripts.
+
+Ghostery matches requests locally against EasyList and EasyPrivacy. The first launch works offline using the bundled lists. When blocking is enabled, Havril downloads updates directly from `easylist.to` on first use and then every four days. It keeps the last working filters if an update fails. These downloads contain no browsing history, site cookies or page URLs. Blocked requests are counted in memory.
+
+On YouTube and its privacy-enhanced embeds, Havril also removes ad placements from the initial player data and subsequent player responses. This code ships with Havril. Filter updates cannot install JavaScript. YouTube changes how it serves ads, and some videos may take longer to start. The shield can restore the original player if a video fails.
+
 ## Project structure
 
 ```
@@ -64,14 +84,14 @@ shared/      Code both processes use: data types, the window.northstar API, layo
 electron/    The main process.
   main.ts      App lifecycle only.
   app/         Startup and wiring: profile, menu, services.ts (creates and connects everything), window, IPC.
-  browser/     Window and pages: tabs and split view, overlays, zoom, shortcuts, appearance, Space sessions.
+  browser/     Window and pages: tabs and split view, link previews, overlays, zoom, shortcuts, appearance, Space sessions.
   features/    Mini-player, permissions, downloads, credentials (passwords, passkeys, security keys, imports), Spaces, Arc import.
   db/          Drizzle schemas, browser repositories and the credential vault. Each database can run without Electron.
   preload/     The bridges into Havril's renderers and into web pages.
   native/      keychain.c, the small Node-API module that reads other browsers' keys. scripts/build-native.mjs builds it.
   dev/         The `npm run capture` harness. Production code never imports it.
 drizzle/     Versioned SQLite migrations and schema snapshots for the browser and vault.
-src/         The renderer: shell/ (toolbar and dialogs), sidebar/, palette/ (⌘T), theme/, components/, styles/.
+src/         The renderer: shell/ (toolbar and dialogs), sidebar/, palette/ (⌘T), preview/ (links that open over the page), theme/, components/, styles/.
 ```
 
 Dependencies point one way: `app` → `features` → `browser` → `db` → `shared`. Each part receives what it needs from `app/services.ts` instead of reaching for globals. Tests sit beside the code they test, and `npm test` runs them all.

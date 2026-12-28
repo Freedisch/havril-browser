@@ -65,6 +65,25 @@ test('page load, focus, ordinary typing and native paste do not open the sidebar
   assert.equal(changes(), 0);
 });
 
+test('only the focused page can enter ordinary fullscreen, without a sidebar prompt or automatic access', () => {
+  const { first, second, check, changes } = setup();
+  const origin = 'https://player.test';
+  const frame = { isMainFrame: false };
+  assert.equal(check(first.contents, 'fullscreen', origin, frame), true);
+  first.click();
+  assert.deepEqual(first.ask('fullscreen'), [true]);
+  assert.deepEqual(first.ask('clipboard-read'), [false]);
+  assert.deepEqual(first.ask('fullscreen', false, origin), [true]);
+  assert.deepEqual(first.ask('fullscreen', true, 'data:text/html,opaque'), [false]);
+  assert.equal(check(first.contents, 'automatic-fullscreen', origin, frame), false);
+  assert.deepEqual(first.ask('automatic-fullscreen'), [false]);
+  second.focus();
+  assert.equal(check(first.contents, 'fullscreen', origin, frame), false);
+  assert.deepEqual(first.ask('fullscreen'), [false]);
+  assert.equal(check(null, 'fullscreen', origin, frame), false);
+  assert.equal(changes(), 0);
+});
+
 test('one click allows a sanitized copy, never an automatic clipboard read', () => {
   const { first, prompts } = setup();
   first.click();

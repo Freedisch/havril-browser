@@ -68,14 +68,25 @@ export class PermissionPrompts {
   }
 
   attach(spaceSession: Session, partition: string) {
-    // Checking a permission must never report an earlier one-time decision as a grant.
-    spaceSession.setPermissionCheckHandler(() => false);
+    const focusedOrigin = (page: WebContents | null, url: string) => {
+      if (!page || page !== this.focusedPage() || !page.isFocused()) return;
+      const origin = URL.parse(url)?.origin;
+      if (origin && origin !== 'null') return origin;
+    };
+    // Chromium requires user activation for ordinary fullscreen, including the player's F shortcut.
+    // Never grant the separate permission to enter fullscreen without a gesture.
+    spaceSession.setPermissionCheckHandler((page, permission, origin) =>
+      permission === 'fullscreen' && !!focusedOrigin(page, origin));
     spaceSession.setPermissionRequestHandler((page, permission, callback, details) => {
+      if (permission === 'automatic-fullscreen') return callback(false);
       // Declining eviction protection leaves ordinary cookies and site storage intact.
       if (permission === 'persistent-storage' || permission === 'deprecated-sync-clipboard-read') return callback(false);
-      if (!page || page !== this.focusedPage() || !page.isFocused()) return callback(false);
-      const origin = URL.parse(details.requestingUrl)?.origin;
-      if (!origin || origin === 'null') return callback(false);
+      const origin = focusedOrigin(page, details.requestingUrl);
+      if (!origin) return callback(false);
+      if (permission === 'fullscreen') {
+        this.interaction = undefined;
+        return callback(true);
+      }
 
       if (needsInteraction.has(permission)) {
         if (!details.isMainFrame || this.interaction?.page !== page || this.now() >= this.interaction.expires) {

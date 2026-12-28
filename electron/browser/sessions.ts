@@ -7,7 +7,10 @@ export function spacePartition(spaceId: string) { return `persist:northstar-spac
 export class SpaceSessions {
   private readonly configured = new Set<string>();
 
-  constructor(private readonly setup: (session: Session, partition: string) => void) {}
+  constructor(
+    private readonly setup: (session: Session, partition: string) => void,
+    private readonly cleanup: (session: Session) => void
+  ) {}
 
   ensure(partition: string) {
     if (this.configured.has(partition)) return;
@@ -17,6 +20,7 @@ export class SpaceSessions {
 
   /** After a Space is deleted, a new Space must not reuse its setup. */
   forget(partition: string) {
+    this.cleanup(session.fromPartition(partition));
     this.configured.delete(partition);
   }
 }

@@ -46,7 +46,7 @@ export class BrowserDatabase {
 
   listTabs() { return listTabs(this.db, false); }
   listArchivedTabs() { return listTabs(this.db, true); }
-  createTab(spaceId: string, url: string) { return createTab(this.db, spaceId, url); }
+  createTab(spaceId: string, url: string, id?: string) { return createTab(this.db, spaceId, url, id); }
   updateTab(id: string, updates: TabUpdates) { updateTab(this.db, id, updates); }
   moveTab(id: string, folderId: string | null, beforeTabId?: string) { moveTab(this.db, id, folderId, beforeTabId); }
 

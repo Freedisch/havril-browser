@@ -1,13 +1,21 @@
 // Sandboxed preloads can only load Electron's own modules, so every other import here must be `import type`.
 import { contextBridge, ipcRenderer } from 'electron';
 import type { NorthstarAPI } from '../../shared/api';
+import type { PreviewData } from '../../shared/link-preview';
 import type { BrowserImportReport, CredentialAnswer, CredentialSettings } from '../../shared/credentials';
-import type { PaletteAction, PaletteCommand, PaletteData } from '../../shared/tab-palette';
+import type { PaletteAction, PaletteData, ShellCommand } from '../../shared/tab-palette';
 import type { SidebarRequest, SidebarUi } from '../../shared/sidebar-peek';
 import type { SpaceTheme } from '../../shared/space-theme';
 import type { BrowserState, Space } from '../../shared/types';
 
 const api: NorthstarAPI = {
+  onPreview: callback => {
+    const handler = (_event: Electron.IpcRendererEvent, data: PreviewData | null) => callback(data);
+    ipcRenderer.on('browser:preview', handler);
+    ipcRenderer.send('browser:preview-ready');
+    return () => ipcRenderer.removeListener('browser:preview', handler);
+  },
+  previewAction: action => ipcRenderer.send('browser:preview-action', action),
   onNewTab: (callback: (data: PaletteData | null) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, data: PaletteData | null) => callback(data);
     ipcRenderer.on('browser:new-tab', handler);
@@ -15,8 +23,8 @@ const api: NorthstarAPI = {
     return () => ipcRenderer.removeListener('browser:new-tab', handler);
   },
   finishNewTab: (action?: PaletteAction) => ipcRenderer.send('browser:finish-new-tab', action),
-  onPaletteCommand: (callback: (command: PaletteCommand) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, command: PaletteCommand) => callback(command);
+  onPaletteCommand: (callback: (command: ShellCommand) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, command: ShellCommand) => callback(command);
     ipcRenderer.on('browser:palette-command', handler);
     return () => ipcRenderer.removeListener('browser:palette-command', handler);
   },
@@ -52,6 +60,8 @@ const api: NorthstarAPI = {
   stopFind: () => ipcRenderer.invoke('browser:stop-find'),
   setZoom: (direction: 'in' | 'out' | 'reset') => ipcRenderer.invoke('browser:set-zoom', direction),
   toggleMiniPlayer: (): Promise<boolean> => ipcRenderer.invoke('browser:toggle-mini-player'),
+  setAdBlockEnabled: enabled => ipcRenderer.invoke('adblock:set-enabled', enabled),
+  toggleSiteBlocking: host => ipcRenderer.invoke('adblock:toggle-site', host),
   respondPermission: (id: string, allow: boolean) => ipcRenderer.invoke('browser:respond-permission', id, allow),
   revealDownload: (path: string) => ipcRenderer.invoke('browser:reveal-download', path),
   respondCredentialPrompt: (id: string, answer: CredentialAnswer) => ipcRenderer.invoke('vault:respond-prompt', id, answer),

@@ -10,11 +10,11 @@ import type { Services } from './services';
 
 /**
  * Every message the renderers can send. The preload (electron/preload/preload.ts) names the same channels.
- * Messages from web pages come only from electron/preload/page-preload.ts.
+ * Messages from web pages come only from the sandboxed page and ad blocker preloads.
  */
 export function registerIpc({
   db, shell, tabs, palette, sidebar, zoom, miniPlayer, permissions, credentialPrompts, credentialSettings, credentialSettingsView, passkeys, passwords,
-  credentials, browserImports, credentialsChanged, openSettings, spaces, browserState, publishState
+  credentials, browserImports, credentialsChanged, openSettings, spaces, browserState, publishState, adBlocker
 }: Services) {
   /** The frame that sent a message, if it is part of a tab's page. Page frames reach only the channels marked below. */
   const pageFrame = (event: IpcMainEvent | IpcMainInvokeEvent) => {
@@ -24,12 +24,26 @@ export function registerIpc({
   /** Whether a message comes from Havril's own window or its peeking sidebar. */
   const isShell = (event: IpcMainEvent | IpcMainInvokeEvent) => !shell.window.isDestroyed()
     && (event.sender === shell.window.webContents || sidebar.owns(event.sender)) && event.senderFrame === event.sender.mainFrame;
+  /** Whether a message comes from the controls around an open link preview. */
+  const isPreview = (event: IpcMainEvent | IpcMainInvokeEvent) => !!tabs.preview.current
+    && palette.owns(event.sender) && event.senderFrame === event.sender.mainFrame;
   /** Credentials and settings are managed only from there. */
   const fromShell = (event: IpcMainEvent | IpcMainInvokeEvent) => {
     if (!isShell(event)) throw new Error('Not allowed');
   };
 
   // ---- From web pages ----
+  ipcMain.on('adblock:enabled', event => {
+    event.returnValue = Boolean(pageFrame(event) && adBlocker.enabledFor(event.sender));
+  });
+  ipcMain.handle('adblock:styles', (event, tokens?: { ids: string[]; classes: string[] }) => {
+    const frame = pageFrame(event);
+    if (!frame) return;
+    const valid = (values: unknown) => Array.isArray(values) && values.length <= 1500
+      && values.every(value => typeof value === 'string' && value.length <= 100);
+    if (tokens && (!valid(tokens.ids) || !valid(tokens.classes))) return;
+    return adBlocker.styles(event.sender, frame.url, tokens);
+  });
   ipcMain.on('browser:picture-in-picture-state', (event, active: unknown) => {
     if (typeof active !== 'boolean') return;
     const tabId = tabs.tabIdFor(event.sender.id);
@@ -58,6 +72,7 @@ export function registerIpc({
   });
   ipcMain.on('vault:manage', (event) => {
     if (!pageFrame(event) || shell.window.isDestroyed()) return;
+    tabs.keepPreview(); // The Passwords panel is in the sidebar, which a preview covers.
     shell.window.webContents.send('browser:palette-command', 'passwords');
   });
   // Passkeys, from the WebAuthn shim the page preload installs.
@@ -87,7 +102,16 @@ export function registerIpc({
     void event.sender.loadURL(normalizeInput(text)).catch(() => undefined);
   });
 
-  // ---- The new-tab palette ----
+  // ---- The link preview and new-tab palette share a trusted renderer. Web pages cannot control it. ----
+  ipcMain.on('browser:preview-ready', event => {
+    if (palette.owns(event.sender)) tabs.preview.sendData();
+  });
+  ipcMain.on('browser:preview-action', (event, action: unknown) => {
+    if (!isPreview(event)) return;
+    if (action === 'close') tabs.closePreview();
+    if (action === 'keep') tabs.keepPreview();
+    if (action === 'back') tabs.goBack();
+  });
   ipcMain.handle('browser:get-state', () => browserState());
   ipcMain.handle('browser:create-tab', (_event, input?: string) => input === undefined ? palette.show() : tabs.create(input));
   ipcMain.on('browser:palette-ready', event => {
@@ -161,7 +185,8 @@ export function registerIpc({
   // ---- Mini-player, permissions, downloads ----
   ipcMain.handle('browser:toggle-mini-player', () => miniPlayer.toggle());
   ipcMain.handle('browser:respond-permission', (event, id: string, allow: boolean) => {
-    fromShell(event);
+    if (isPreview(event)) tabs.focusPage();
+    else fromShell(event);
     permissions.respond(id, allow);
   });
   ipcMain.handle('vault:respond-prompt', (event, id: string, answer: CredentialAnswer) => {
@@ -185,6 +210,15 @@ export function registerIpc({
   ipcMain.handle('vault:allow-saving', (event, origin: string) => { fromShell(event); credentials.allowSaving(String(origin)); });
 
   // ---- Settings ----
+  ipcMain.handle('adblock:set-enabled', (event, enabled: unknown) => {
+    fromShell(event);
+    if (typeof enabled === 'boolean') adBlocker.setEnabled(enabled);
+  });
+  ipcMain.handle('adblock:toggle-site', (event, host: unknown) => {
+    fromShell(event);
+    const page = tabs.focusedView()?.webContents;
+    if (page && typeof host === 'string') return adBlocker.toggleSite(page, host);
+  });
   ipcMain.on('browser:open-settings', (event) => { if (isShell(event)) openSettings(); });
   ipcMain.handle('vault:settings', (event) => { fromShell(event); return credentialSettingsView(); });
   ipcMain.handle('vault:update-settings', (event, changes: unknown) => {
