@@ -496,6 +496,9 @@ export class TabManager {
     // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
     const webPreferences = {
       partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true,
+      // Electron 45 advertises <usermedia>, <camera> and <microphone>, but their requests omit the device
+      // types and the elements never receive a stream. Let meeting sites use their getUserMedia fallback.
+      disableBlinkFeatures: 'UserMediaElement,CameraAndMicrophoneElements',
       // The tab manager owns the window transition, including when a fullscreen tab is closed or replaced.
       disableHtmlFullscreenWindowResize: true
     };
