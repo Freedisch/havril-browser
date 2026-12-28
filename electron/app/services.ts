@@ -24,7 +24,9 @@ import { CredentialSettingsStore } from '../features/credentials/settings';
 import { Downloads } from '../features/downloads';
 import { IdleTabs } from '../features/idle-tabs';
 import { MiniPlayer } from '../features/mini-player/mini-player';
+import { askForMediaAccess, systemAllowsMedia } from '../features/media-access';
 import { PermissionPrompts } from '../features/permissions';
+import { SavedMediaPermissions } from '../features/saved-media';
 import { Spaces } from '../features/spaces';
 import { installPageMenu } from './menu';
 
@@ -60,10 +62,10 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault, filt
     shell.window.webContents.send('browser:palette-command', 'settings');
   };
 
-  const permissions = new PermissionPrompts(publishState, () => {
-    if (shell.window.isDestroyed() || !shell.window.isFocused() || tabs.overlayOpen || palette.isOpen) return;
+  const permissions = new PermissionPrompts(publishState, (systemDialog) => {
+    if (shell.window.isDestroyed() || (!systemDialog && !shell.window.isFocused()) || tabs.overlayOpen || palette.isOpen) return;
     return tabs.focusedView()?.webContents;
-  });
+  }, askForMediaAccess, new SavedMediaPermissions(db), systemAllowsMedia);
   const credentialPrompts = new CredentialPrompts(() => {
     // These questions show in the sidebar, which a preview covers.
     if (credentialPrompts.current) tabs.keepPreview();
@@ -114,7 +116,14 @@ export function createServices(db: BrowserDatabase, vault: CredentialVault, filt
     hidden: (tabId) => void miniPlayer.request(tabId),
     closing: (tabId) => miniPlayer.tabClosing(tabId),
     forget: (tabId) => miniPlayer.forget(tabId),
-    input: (event, input, tabId) => shortcuts.handle(event, input, tabId),
+    input: (event, input, tabId) => {
+      if (tabId !== miniPlayer.meetingTabId) return shortcuts.handle(event, input, tabId);
+      // Keep call controls local to the mini-player. Closing its window must leave the call connected.
+      if (input.type === 'keyDown' && (process.platform === 'darwin' ? input.meta : input.control) && input.key.toLowerCase() === 'w') {
+        event.preventDefault();
+        void miniPlayer.exit(tabId);
+      }
+    },
     mouse: (event, mouse) => sidebar.watchEdge(event, mouse)
   });
   const sidebar = new SidebarOverlay(shell, zoom, tabs);

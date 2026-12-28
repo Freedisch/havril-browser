@@ -27,7 +27,7 @@ export interface TabHooks {
   pageCreated(contents: WebContents): void;
   /** A page view was added on top of the window's views. */
   pageAdded(): void;
-  /** A tab became visible. */
+  /** A tab is about to be shown. Release it from any floating window first. */
   shown(tabId: string): void;
   /** A tab left the page area, or none was showing. */
   hidden(tabId: string | undefined): void;
@@ -258,9 +258,9 @@ export class TabManager {
     this.found = undefined;
     const page = this.views.get(tab.id) ?? this.createView(tab);
     this.activePage = page;
+    this.hooks.shown(tab.id);
     this.shell.window.contentView.addChildView(page);
     this.hooks.pageAdded();
-    this.hooks.shown(tab.id);
     this.layout();
     page.webContents.focus();
     this.publish();
@@ -271,13 +271,17 @@ export class TabManager {
     if (!tab || tab.id === this.activeId) return;
     this.closePreview();
     this.exitFullscreen();
-    if (this.splitPage) this.shell.window.contentView.removeChildView(this.splitPage);
+    if (this.splitPage) {
+      if (this.splitId !== tab.id) this.hooks.hidden(this.splitId);
+      this.shell.window.contentView.removeChildView(this.splitPage);
+    }
     this.noteSplitLeft();
     this.splitId = tab.id;
     this.focusedId = tab.id;
     this.db.setPreference('splitTabId', tab.id);
     const page = this.views.get(tab.id) ?? this.createView(tab);
     this.splitPage = page;
+    this.hooks.shown(tab.id);
     this.shell.window.contentView.addChildView(page);
     this.hooks.pageAdded();
     this.layout();
@@ -496,6 +500,9 @@ export class TabManager {
     // The page preload runs in frames too, for sign-in forms and passkeys inside them; each frame checks which it is.
     const webPreferences = {
       partition, preload: PAGE_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true,
+      // Electron 45 advertises <usermedia>, <camera> and <microphone>, but their requests omit the device
+      // types and the elements never receive a stream. Let meeting sites use their getUserMedia fallback.
+      disableBlinkFeatures: 'UserMediaElement,CameraAndMicrophoneElements',
       // The tab manager owns the window transition, including when a fullscreen tab is closed or replaced.
       disableHtmlFullscreenWindowResize: true
     };
