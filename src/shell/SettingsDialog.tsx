@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { describeBrowserImport, displayOrigin, type CredentialSettings, type CredentialSettingsView } from '@shared/credentials';
+import type { SavedMediaPermission } from '@shared/types';
 import { Icon } from '../components/icons';
 
 /** Electron prefixes errors from the main process with the channel's name. */
@@ -23,12 +24,24 @@ interface Props {
 export function SettingsDialog({ adBlockEnabled, miniPlayerEnabled, onToggleMiniPlayer, onManagePasswords, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<CredentialSettingsView | null>(null);
+  const [media, setMedia] = useState<SavedMediaPermission[]>([]);
+  const [mediaError, setMediaError] = useState('');
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState('');
 
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
   const load = useCallback(() => { void window.northstar.credentialSettings().then(setView, (error) => setMessage(reason(error))); }, []);
   useEffect(() => { load(); return window.northstar.onCredentialsChanged(load); }, [load]);
+  useEffect(() => {
+    void window.northstar.mediaPermissions().then(setMedia, error => setMediaError(reason(error)));
+  }, []);
+
+  const removeMedia = async ({ origin, device }: SavedMediaPermission) => {
+    try {
+      setMedia(await window.northstar.removeMediaPermission(origin, device));
+      setMediaError('');
+    } catch (error) { setMediaError(reason(error)); }
+  };
 
   const change = async (changes: Partial<CredentialSettings>) => {
     try { setView(await window.northstar.updateCredentialSettings(changes)); } catch (error) { setMessage(reason(error)); }
@@ -61,7 +74,23 @@ export function SettingsDialog({ adBlockEnabled, miniPlayerEnabled, onToggleMini
         <Toggle label="Block ads and trackers" checked={adBlockEnabled} onChange={enabled => void window.northstar.setAdBlockEnabled(enabled)}
           detail="Ghostery filters requests locally in every Space. Use the toolbar shield to pause on one site. Reload open pages to apply all changes." />
         <Toggle label="Automatic mini-player" checked={miniPlayerEnabled} onChange={onToggleMiniPlayer}
-          detail="When you leave a tab with a playing video, it keeps playing in a small window." />
+          detail="Keep videos and active Google Meet calls in a small window when you switch tabs." />
+      </section>
+
+      <section aria-labelledby="settings-media">
+        <h3 id="settings-media">Camera and microphone</h3>
+        {media.length > 0 && <div className="settings-never">
+          {media.map(entry => {
+            const label = entry.device === 'audio' ? 'Microphone' : 'Camera';
+            return <div key={entry.origin + entry.device}>
+              <span className="media-site"><strong>{entry.origin}</strong><small>{label}</small></span>
+              <button type="button" aria-label={`Remove ${label.toLowerCase()} access for ${entry.origin}`} onClick={() => void removeMedia(entry)}>Remove</button>
+            </div>;
+          })}
+        </div>}
+        <p className="settings-note" role="status">{mediaError || (media.length
+          ? 'Remove a permission to ask again in this Space. Reload the tab to stop an active stream.'
+          : 'No sites have saved camera or microphone access in this Space.')}</p>
       </section>
 
       {settings && view && <>

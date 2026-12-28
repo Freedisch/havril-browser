@@ -165,10 +165,12 @@ button.section-label:hover { color: var(--ink); }
 .permission-card { flex: none; margin: 8px 0; padding: 12px; }
 .permission-title { display: flex; align-items: center; gap: 9px; font-weight: 700; }
 .permission-card p { margin-top: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.permission-card p.media-origin { white-space: normal; overflow-wrap: anywhere; }
 .permission-card small { display: block; color: var(--muted); font-size: var(--text-sm); }
 .permission-card > div:last-child { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 12px; }
 .permission-card button { height: 30px; font-weight: 600; background: var(--press); }
-.permission-card button.allow { color: var(--frame); background: var(--ink); }
+.permission-card button.allow:last-child, .permission-card button.always-allow { color: var(--frame); background: var(--ink); }
+.permission-card button.always-allow { grid-column: 1 / -1; }
 
 /* Toolbar and page */
 .browser-area { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 44px minmax(0, 1fr); min-width: 0; height: 100%; padding: 6px 8px 8px; }
@@ -343,4 +345,6 @@ dialog::backdrop { background: rgb(0 0 0 / 40%); }
 .settings-never span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .settings-never button { flex: none; color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
 .settings-never button:hover { color: var(--ink); }
+.settings-never .media-site { display: grid; gap: 2px; padding: 4px 0; white-space: normal; overflow-wrap: anywhere; }
+.media-site small { color: var(--muted); font-size: var(--text-sm); }
 @media (prefers-reduced-motion: reduce) { .settings-toggle input::after { transition: none; } }

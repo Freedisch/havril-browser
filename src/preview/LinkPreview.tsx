@@ -4,7 +4,7 @@ import { PREVIEW_RADIUS, previewBounds, type PreviewData } from '@shared/link-pr
 import { spaceVariables } from '@shared/space-look';
 import { Icon } from '../components/icons';
 import { Loader } from '../components/Blocks';
-import { permissionQuestion } from '../sidebar/Panels';
+import { PermissionActions, permissionQuestion } from '../sidebar/Panels';
 import './link-preview.css';
 
 /** Only the dimmer and the controls beside the page live here. The page has its own sandboxed native view above this one. */
@@ -35,9 +35,8 @@ export function LinkPreview() {
     {question && <div className="preview-question" role="alert" title={question.origin} style={{ left: page.x, width: page.width, height: page.y }}>
       <div>
         <Icon name="shield" /><strong><bdi dir="ltr">{question.origin}</bdi></strong>
-        <span>{permissionQuestion(question.permission)}</span>
-        <button onClick={() => window.northstar.respondPermission(question.id, false)}>Deny</button>
-        <button className="allow" onClick={() => window.northstar.respondPermission(question.id, true)}>Allow once</button>
+        <span>{permissionQuestion(question)}</span>
+        <PermissionActions request={question} />
       </div>
     </div>}
   </div>;

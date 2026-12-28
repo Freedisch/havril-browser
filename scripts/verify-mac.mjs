@@ -11,6 +11,10 @@ execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app],
 const plist = join(app, 'Contents/Info.plist');
 const appVersion = execFileSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plist], { encoding: 'utf8' });
 assert.equal(appVersion.trim(), version);
+for (const key of ['NSCameraUsageDescription', 'NSMicrophoneUsageDescription']) {
+  const reason = execFileSync('plutil', ['-extract', key, 'raw', plist], { encoding: 'utf8' });
+  assert.ok(reason.trim(), `Empty privacy description: ${key}`);
+}
 
 const archive = join(app, 'Contents/Resources/app.asar');
 const files = listPackage(archive);

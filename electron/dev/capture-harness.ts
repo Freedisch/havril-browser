@@ -13,6 +13,8 @@ import { runAdBlockChecks } from './adblock-check';
 import { isolateBrowserImports, runCredentialChecks, runSettingsChecks } from './credentials-check';
 import { runDevToolsCheck } from './devtools-check';
 import { runLinkPreviewCheck } from './link-preview-check';
+import { runMediaCheck } from './media-check';
+import { runMeetingCheck } from './meeting-check';
 
 export { captureVault } from './credentials-check';
 
@@ -70,7 +72,7 @@ function seedFixtures({ db, tabs, permissions }: Services) {
   });
   permissions.showForCapture({
     partition: spacePartition(spaceId),
-    request: { id: 'capture-permission', permission: 'microphone', origin: 'https://meet.example' },
+    request: { id: 'capture-permission', permission: 'media', mediaTypes: ['audio'], forPage: true, origin: 'https://meet.example' },
     callback: (allowed) => console.log('Permission diagnostic', { allowed })
   });
 }
@@ -340,6 +342,8 @@ async function runChecks(services: Services, navigationRequestOf: () => string) 
     await runAdBlockChecks(services);
     const capturePath = (suffix: string) => `${process.env.NORTHSTAR_CAPTURE_PATH!.slice(0, -captureExtension.length)}-${suffix}${captureExtension}`;
     await runLinkPreviewCheck(services, capturePath);
+    await runMediaCheck(services);
+    await runMeetingCheck(services);
     await runCredentialChecks(services, capturePath);
     await runSettingsChecks(services, capturePath);
     await runDevToolsCheck(services);
