@@ -70,6 +70,14 @@ Each push to `main` runs the same four workflows. Once they pass, GitHub Actions
 
 The release version takes its major and minor numbers from `package.json` and its patch number from the Release workflow run number. With `0.1.0` in the repository, the first two runs build `v0.1.1` and `v0.1.2`. Failed runs can leave gaps. Reruns keep the same version. Version changes happen only in the packaging job's checkout.
 
+## Website sign-in
+
+Havril uses Chromium's reduced desktop user agent across tabs, sign-in popups and service workers. Websites see the bundled Chromium major version. The user agent omits the Havril and Electron version numbers. Each Space keeps its own cookies and site data.
+
+Secure top-level page loads include the same default browser, platform and mobile hints that Chromium supplies to page requests. Havril reads these values from its own engine. It leaves existing hints and custom user agents alone.
+
+If you report a sign-in failure, include the site, time, HTTP status and any error reference shown on the page. Omit cookies, passwords, booking details, request bodies and authentication headers.
+
 ## Ad and tracker blocking
 
 Havril enables blocking by default. The shield beside the address shows the number of network requests blocked on the current page. Click it to pause or resume blocking for that hostname in this Space and reload the tab. Settings → General controls blocking across all Spaces. Reload other open pages to apply changes to their styles and player scripts.
