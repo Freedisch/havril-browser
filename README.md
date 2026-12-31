@@ -2,9 +2,9 @@
 
 Havril is a local-first, Chromium-based browser for macOS. Organize tabs in an Arc-inspired sidebar and use Spaces to keep work and personal accounts separate.
 
-[Download for Apple silicon](https://github.com/Freedisch/havril-browser/releases/latest) · [Watch the 43-second demo](docs/havril-demo.mp4?raw=true)
+[Download for Apple silicon](https://github.com/Freedisch/havril-browser/releases/latest) · [Download demo (MP4)](docs/havril-demo.mp4?raw=true)
 
-[![Havril’s sidebar opening over a GitHub page](docs/havril-preview.webp)](docs/havril-demo.mp4?raw=true)
+https://github.com/user-attachments/assets/52ebf319-1eba-4932-b102-dd0bf62d61ae
 
 ## Getting started
 
