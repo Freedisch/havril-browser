@@ -4,7 +4,8 @@ import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { setTimeout as wait } from 'node:timers/promises';
+import { SPLIT_GAP } from '../../shared/layout';
 import type { Services } from '../app/services';
 import type { StartupHooks } from '../app/window';
 import { NEW_TAB_URL, normalizeInput } from '../browser/new-tab-page';
@@ -376,8 +377,9 @@ async function runFullscreenCheck({ db, shell, tabs, permissions }: Services) {
     await page.loadURL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
     page.focus();
     // Chromium may drop keys sent immediately after navigation, even after the first paint.
-    await new Promise(resolve => setTimeout(resolve, 500));
-    const original = right.getBounds();
+    await wait(500);
+    const originalWindow = window.getContentBounds();
+    const originalArea = tabs.contentBounds;
     const press = async (keyCode: string, event: string) => {
       const transition = once(window, event, { signal: AbortSignal.timeout(8000) });
       page.sendInputEvent({ type: 'keyDown', keyCode });
@@ -393,9 +395,27 @@ async function runFullscreenCheck({ db, shell, tabs, permissions }: Services) {
     const filled = bounds.x === 0 && bounds.y === 0 && bounds.width === width && bounds.height === height;
     const alone = right.getVisible() && !left.getVisible() && !permissions.current;
     await press('Escape', 'leave-full-screen');
-    // The shell's ResizeObserver can report the restored split a frame after the native transition.
-    const signal = AbortSignal.timeout(3000);
-    while (!isDeepStrictEqual(right.getBounds(), original)) await once(right, 'bounds-changed', { signal });
+    // macOS can resize the window on exit. Keep the original margins and allow the
+    // shell's ResizeObserver to catch up with the native window before checking both panes.
+    const splitRestored = () => {
+      const [width, height] = window.getContentSize();
+      const areaWidth = originalArea.width + (width - originalWindow.width);
+      const areaHeight = originalArea.height + (height - originalWindow.height);
+      const first = left.getBounds();
+      const second = right.getBounds();
+      return first.x === originalArea.x && first.y === originalArea.y && second.y === first.y
+        && first.height === areaHeight && second.height === areaHeight
+        && second.x === first.x + first.width + SPLIT_GAP && second.x + second.width === first.x + areaWidth
+        && Math.abs(first.width - second.width) <= 1;
+    };
+    for (let i = 0; i < 60 && !splitRestored(); i++) await wait(50);
+    if (!splitRestored()) {
+      console.error('Fullscreen split diagnostics', {
+        originalWindow, originalArea, window: window.getContentBounds(), area: tabs.contentBounds,
+        left: left.getBounds(), right: right.getBounds()
+      });
+      throw new Error('Timed out waiting for the split layout after leaving fullscreen');
+    }
     const restored = left.getVisible() && right.getVisible() && !tabs.pageFullscreen
       && await page.executeJavaScript('!document.fullscreenElement');
     console.log('Fullscreen diagnostics', { player, filled, alone, restored });
@@ -412,7 +432,6 @@ async function runHistorySwipeCheck({ tabs }: Services) {
   const page = (name: string, body = '') => `data:text/html,<title>${name}</title><body style="margin:0;height:100vh">${body}`;
   // Real pages keep themselves busy, which holds up and merges wheel events.
   const busy = '<script>setInterval(() => { const end = performance.now() + 150; while (performance.now() < end); }, 250)</script>';
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   /** Swipes with the fingers to the right (1) or left (-1), with fading momentum, and returns the page that is then open. */
   const swipe = async (fingers: 1 | -1, vertical = 0) => {
     for (const size of [2, 8, 20, 35, 50, 60, ...Array.from({ length: 40 }, (_, index) => 55 * .9 ** index)]) {
@@ -445,7 +464,6 @@ async function runHistorySwipeCheck({ tabs }: Services) {
 /** Lets time pass for real pages: they unload, come back where they were, and their tabs close in the end. */
 async function runIdleTabsCheck({ db, tabs, idleTabs }: Services) {
   const page = (name: string, body = '') => `data:text/html,<title>${name}</title><body>${body}`;
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const run = (tabId: string, script: string) => tabs.view(tabId)!.webContents.executeJavaScript(script, true);
   const open = async (...urls: string[]) => {
     const { id } = tabs.create();
